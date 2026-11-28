@@ -1,0 +1,21 @@
+{
+  "name": "@kino/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KINO no terminal: catálogos, busca e reprodução com addons do Stremio.",
+  "type": "module",
+  "bin": {
+    "kino": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^8.8.1",
+    "@kino/engine": "0.1.0",
+    "@kino/shared": "0.1.0",
+    "picocolors": "^1.1.1"
+  }
+}
