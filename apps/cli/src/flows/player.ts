@@ -1,0 +1,286 @@
+import type { MediaTrack, PlaybackStatus, PlayerCommand, PlayerState, PlayRequest, TorrentStats } from '@kino/shared';
+import readline from 'node:readline';
+import pc from 'picocolors';
+import type { Ctx } from '../context.js';
+import { clearScreen, notice, QuitSignal } from '../ui/prompt.js';
+import { columns, fit, formatBytes, formatTime, oneLine } from '../ui/term.js';
+
+export type PlayerOutcome = 'stopped' | 'closed' | 'failed' | 'next-episode';
+
+const PHASE_LABEL: Record<PlaybackStatus['phase'], string> = {
+  resolving: 'Preparando…',
+  'connecting-peers': 'Conectando aos peers do torrent…',
+  'fetching-subtitles': 'Buscando legendas…',
+  starting: 'Abrindo no mpv…',
+  started: 'Reproduzindo',
+  failed: 'Falhou',
+};
+
+const STATUS_LABEL: Record<PlayerState['status'], string> = {
+  idle: 'Parado',
+  loading: 'Carregando',
+  buffering: 'Carregando buffer',
+  playing: 'Reproduzindo',
+  paused: 'Pausado',
+  ended: 'Fim',
+  error: 'Erro',
+};
+
+const LANGS: Record<string, string> = {
+  por: 'Português',
+  pob: 'Português (BR)',
+  pt: 'Português',
+  'pt-br': 'Português (BR)',
+  eng: 'Inglês',
+  en: 'Inglês',
+  spa: 'Espanhol',
+  es: 'Espanhol',
+  fre: 'Francês',
+  fra: 'Francês',
+  ger: 'Alemão',
+  deu: 'Alemão',
+  ita: 'Italiano',
+  jpn: 'Japonês',
+  ja: 'Japonês',
+  kor: 'Coreano',
+};
+
+function trackLabel(track: MediaTrack | undefined): string {
+  if (!track) return 'desligada';
+  const lang = track.lang ? (LANGS[track.lang.toLowerCase()] ?? track.lang.toUpperCase()) : null;
+  const parts = [...new Set([lang, track.title].filter(Boolean))];
+  const base = parts.length > 0 ? parts.join(' · ') : `faixa ${track.id}`;
+  return track.channels ? `${base} ${track.channels}ch` : base;
+}
+
+function progressBar(position: number, duration: number | null, width: number): string {
+  if (!duration || duration <= 0) return pc.dim('─'.repeat(width));
+  const filled = Math.round(Math.min(1, Math.max(0, position / duration)) * width);
+  return pc.white('━'.repeat(filled)) + pc.dim('─'.repeat(width - filled));
+}
+
+const HELP = 'espaço pausar · ←/→ 10s · j/l 1min · ↑/↓ volume · m mudo · a áudio · s legenda · f tela cheia · n próximo · q sair';
+
+/**
+ * Painel de reprodução no terminal. Inicia o stream, desenha a telemetria do mpv
+ * e traduz teclas em comandos. Termina com `q`/Esc, ao fechar a janela do mpv ou em caso de falha.
+ */
+export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome> {
+  const { engine } = ctx;
+  const stdin = process.stdin;
+  const out = process.stdout;
+
+  let phase: PlaybackStatus | null = null;
+  let state: PlayerState = engine.player.getState();
+  let torrent: TorrentStats | null = null;
+  let flash: { text: string; until: number } | null = null;
+  let failure: string | null = null;
+  let renderedLines = 0;
+  let finished = false;
+  /** Último conteúdo tocado, para o resumo final (a mídia some do estado ao parar). */
+  let lastMedia: { title: string; subtitle: string | null; position: number; duration: number | null } | null = null;
+
+  return new Promise<PlayerOutcome>((resolve, reject) => {
+    const notify = (text: string) => {
+      flash = { text, until: Date.now() + 2500 };
+      render();
+    };
+
+    const send = (command: PlayerCommand) => {
+      engine.player.execute(command).catch((err: unknown) => notify(pc.red((err as Error).message)));
+    };
+
+    const cycleTrack = (tracks: MediaTrack[], selected: number | null, allowOff: boolean, kind: 'audio' | 'sub') => {
+      if (tracks.length === 0) {
+        notify(kind === 'audio' ? 'Sem faixas de áudio' : 'Sem legendas disponíveis');
+        return;
+      }
+      const ids: Array<number | null> = [...tracks.map((t) => t.id), ...(allowOff ? [null] : [])];
+      const next = ids[(ids.indexOf(selected) + 1) % ids.length] ?? null;
+      if (kind === 'audio' && next !== null) send({ type: 'selectAudio', trackId: next });
+      if (kind === 'sub') send({ type: 'selectSubtitle', trackId: next });
+      const label = trackLabel(tracks.find((t) => t.id === next));
+      notify(`${kind === 'audio' ? 'Áudio' : 'Legenda'}: ${label}`);
+    };
+
+    const lines = (): string[] => {
+      const width = columns() - 1;
+      const media = state.media;
+      const title = media?.title ?? 'Preparando…';
+      const subtitle = media?.subtitle ? ` — ${media.subtitle}` : '';
+      const source = oneLine(media?.sourceName ?? request.stream.name ?? '');
+      const preparing = phase !== null && phase.phase !== 'started' && phase.phase !== 'failed';
+
+      const statusText = failure
+        ? pc.red(`✖ ${failure}`)
+        : preparing && phase
+          ? pc.cyan(PHASE_LABEL[phase.phase])
+          : state.status === 'playing'
+            ? pc.green(STATUS_LABEL[state.status])
+            : pc.yellow(STATUS_LABEL[state.status]);
+
+      const icon = state.status === 'playing' ? '▶' : state.status === 'paused' ? '❚❚' : '•';
+      const timeText = `${formatTime(state.position)} / ${formatTime(state.duration)}`;
+      const barWidth = Math.max(10, width - timeText.length - 4);
+
+      const audio = state.audioTracks.find((t) => t.id === state.selectedAudioId);
+      const sub = state.subtitleTracks.find((t) => t.id === state.selectedSubtitleId);
+      const volume = state.muted ? 'mudo' : `${Math.round(state.volume)}%`;
+      const info = `Volume ${volume} · Áudio ${trackLabel(audio)} · Legenda ${trackLabel(sub)}`;
+
+      const network: string[] = [];
+      if (state.buffering.cacheAheadSeconds !== null) network.push(`buffer ${Math.round(state.buffering.cacheAheadSeconds)}s`);
+      if (state.buffering.active && state.buffering.percent !== null) network.push(`carregando ${state.buffering.percent}%`);
+      if (torrent && media?.sourceKind === 'torrent') {
+        network.push(`${torrent.peers} peers`, `${formatBytes(torrent.downloadSpeed)}/s`, `${Math.round(torrent.progress * 100)}% baixado`);
+      }
+
+      const result = [
+        `${pc.bold(`${icon} ${fit(title, width - 4)}`)}${pc.dim(fit(subtitle, Math.max(0, width - title.length - 4)))}`,
+        pc.dim(fit(source, width)),
+        '',
+        `${progressBar(state.position, state.duration, barWidth)}  ${timeText}`,
+        `${statusText}${pc.dim(` · ${fit(info, Math.max(0, width - 22))}`)}`,
+        pc.dim(fit(network.join(' · '), width)),
+        '',
+        flash && flash.until > Date.now() ? fit(flash.text, width) : '',
+        pc.dim(fit(failure ? 'pressione qualquer tecla para voltar' : HELP, width)),
+      ];
+      if (media?.hasNextVideo && state.status === 'ended' && !failure) {
+        result[7] = pc.cyan('Fim do episódio · n próximo episódio · q sair');
+      }
+      return result;
+    };
+
+    const render = () => {
+      if (finished) return;
+      const content = lines();
+      let buffer = '';
+      if (renderedLines > 0) buffer += `\x1b[${renderedLines}A\r`;
+      buffer += content.map((l) => `\x1b[2K${l}`).join('\n') + '\n';
+      out.write(buffer);
+      renderedLines = content.length;
+    };
+
+    const finish = (outcome: PlayerOutcome | Error) => {
+      if (finished) return;
+      finished = true;
+      // O resumo aparece no topo da próxima tela (que é limpa ao abrir).
+      if (failure) notice(`${pc.red('✖')} ${failure}`);
+      else if (lastMedia) {
+        const where = lastMedia.position > 0 ? pc.dim(` · parou em ${formatTime(lastMedia.position)} / ${formatTime(lastMedia.duration)}`) : '';
+        notice(`${pc.dim('■')} ${lastMedia.title}${lastMedia.subtitle ? pc.dim(` — ${lastMedia.subtitle}`) : ''}${where}`);
+      }
+      clearInterval(timer);
+      for (const off of unsubscribers) off();
+      stdin.off('keypress', onKey);
+      if (stdin.isTTY) stdin.setRawMode(false);
+      stdin.pause();
+      out.write('\x1b[?25h');
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+    };
+
+    const outcomeAfterStop = (): PlayerOutcome =>
+      engine.playback.current && engine.playback.current.videoId !== request.videoId ? 'next-episode' : 'stopped';
+
+    const stop = async (): Promise<PlayerOutcome> => {
+      const outcome = outcomeAfterStop();
+      await engine.playback.stop().catch(() => undefined);
+      return outcome;
+    };
+
+    const onKey = (str: string | undefined, key: { name?: string; ctrl?: boolean; shift?: boolean } | undefined) => {
+      if (key?.ctrl && key.name === 'c') {
+        void stop().then(() => finish(new QuitSignal()));
+        return;
+      }
+      if (failure) {
+        finish('failed');
+        return;
+      }
+      switch (key?.name ?? str) {
+        case 'space':
+          send({ type: 'togglePause' });
+          return;
+        case 'left':
+          send({ type: 'seek', position: key?.shift ? -60 : -10, mode: 'relative' });
+          return;
+        case 'right':
+          send({ type: 'seek', position: key?.shift ? 60 : 10, mode: 'relative' });
+          return;
+        case 'j':
+          send({ type: 'seek', position: -60, mode: 'relative' });
+          return;
+        case 'l':
+          send({ type: 'seek', position: 60, mode: 'relative' });
+          return;
+        case 'up':
+          send({ type: 'changeVolume', delta: 5 });
+          return;
+        case 'down':
+          send({ type: 'changeVolume', delta: -5 });
+          return;
+        case 'm':
+          send({ type: 'setMuted', muted: !state.muted });
+          return;
+        case 'a':
+          cycleTrack(state.audioTracks, state.selectedAudioId, false, 'audio');
+          return;
+        case 's':
+          cycleTrack(state.subtitleTracks, state.selectedSubtitleId, true, 'sub');
+          return;
+        case 'f':
+          send({ type: 'setFullscreen', fullscreen: !state.fullscreen });
+          return;
+        case 'n':
+          if (!engine.playback.hasNext()) {
+            notify('Não há próximo episódio');
+            return;
+          }
+          notify('Próximo episódio…');
+          engine.playback.playNext().catch((err: unknown) => notify(pc.red((err as Error).message)));
+          return;
+        case 'q':
+        case 'escape':
+          void stop().then(finish);
+          return;
+      }
+    };
+
+    const unsubscribers = [
+      engine.player.on('state', (next) => {
+        state = next;
+        if (next.media) {
+          lastMedia = { title: next.media.title, subtitle: next.media.subtitle, position: next.position, duration: next.duration };
+        }
+        render();
+      }),
+      engine.playback.on('status', (status) => {
+        phase = status;
+        if (status.phase === 'failed') failure = status.message ?? 'Não foi possível reproduzir.';
+        else if (status.phase !== 'started') failure = null;
+        render();
+      }),
+      engine.torrents.on('stats', (stats) => {
+        torrent = stats;
+      }),
+      engine.player.on('exited', () => finish(outcomeAfterStop() === 'next-episode' ? 'next-episode' : 'closed')),
+    ];
+
+    readline.emitKeypressEvents(stdin);
+    if (stdin.isTTY) stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on('keypress', onKey);
+    clearScreen();
+    out.write('\x1b[?25l');
+
+    const timer = setInterval(render, 250);
+    render();
+
+    engine.playback.play(request).catch((err: unknown) => {
+      failure = (err as Error).message;
+      render();
+    });
+  });
+}
