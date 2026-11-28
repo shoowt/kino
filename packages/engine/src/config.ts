@@ -1,0 +1,76 @@
+import os from 'node:os';
+import path from 'node:path';
+
+export interface EngineConfig {
+  appVersion: string;
+  /** Pasta de dados persistentes (addons, preferências). */
+  dataDir: string;
+  /** Pasta de cache dos torrents (apagada ao destruir cada torrent). */
+  torrentCacheDir: string;
+  /** Host/porta do servidor HTTP de streaming (consumido pelo MPV). */
+  streamHost: string;
+  streamPort: number;
+  /** Executável do MPV definido pelo usuário; `null` = localizar automaticamente. */
+  mpvPath: string | null;
+  /** Argumentos extras repassados ao MPV. */
+  mpvExtraArgs: string[];
+  mpvFullscreen: boolean;
+  /** Timeout das requisições aos addons (ms). */
+  addonTimeoutMs: number;
+  /** Tempo máximo para obter metadados de um torrent (ms). */
+  torrentMetadataTimeoutMs: number;
+  /** Torrent sem streams ativos é destruído após este tempo (ms). */
+  torrentIdleTimeoutMs: number;
+  torrentMaxConnections: number;
+  /** Idiomas de legenda preferidos (ISO 639-2), em ordem. */
+  preferredSubtitleLangs: string[];
+  /** Intervalo mínimo entre emissões de telemetria do player (ms). */
+  telemetryIntervalMs: number;
+}
+
+function defaultDataDir(): string {
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Kino');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Kino');
+  }
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'), 'kino');
+}
+
+function intFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function listFromEnv(name: string, fallback: string[], separator = ','): string[] {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  return raw
+    .split(separator)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+export function loadConfig(overrides: Partial<EngineConfig> = {}): EngineConfig {
+  const dataDir = process.env.KINO_DATA_DIR ?? defaultDataDir();
+  const base: EngineConfig = {
+    appVersion: '0.1.0',
+    dataDir,
+    torrentCacheDir: process.env.KINO_TORRENT_CACHE_DIR ?? path.join(os.tmpdir(), 'kino-torrents'),
+    streamHost: process.env.KINO_STREAM_HOST ?? '127.0.0.1',
+    streamPort: intFromEnv('KINO_STREAM_PORT', 47810),
+    mpvPath: process.env.KINO_MPV_PATH || null,
+    mpvExtraArgs: listFromEnv('KINO_MPV_ARGS', [], ' '),
+    mpvFullscreen: process.env.KINO_MPV_FULLSCREEN === '1',
+    addonTimeoutMs: intFromEnv('KINO_ADDON_TIMEOUT_MS', 15_000),
+    torrentMetadataTimeoutMs: intFromEnv('KINO_TORRENT_METADATA_TIMEOUT_MS', 60_000),
+    torrentIdleTimeoutMs: intFromEnv('KINO_TORRENT_IDLE_TIMEOUT_MS', 5 * 60_000),
+    torrentMaxConnections: intFromEnv('KINO_TORRENT_MAX_CONNECTIONS', 55),
+    preferredSubtitleLangs: listFromEnv('KINO_SUBTITLE_LANGS', ['por', 'pob', 'pt', 'eng']),
+    telemetryIntervalMs: intFromEnv('KINO_TELEMETRY_INTERVAL_MS', 250),
+  };
+  return { ...base, ...overrides };
+}
