@@ -1,0 +1,28 @@
+{
+  "name": "kino",
+  "private": true,
+  "version": "0.1.0",
+  "description": "KINO — media center de terminal compatível com addons do Stremio.",
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/engine",
+    "apps/cli"
+  ],
+  "engines": {
+    "node": ">=20.10"
+  },
+  "scripts": {
+    "build": "npm run build -w @kino/shared && npm run build -w @kino/engine && npm run build -w @kino/cli",
+    "typecheck": "npm run typecheck -w @kino/shared && npm run typecheck -w @kino/engine && npm run typecheck -w @kino/cli",
+    "kino": "node apps/cli/dist/index.js",
+    "clean": "npm run clean --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  },
+  "bin": {
+    "kino": "apps/cli/dist/index.js"
+  }
+}
