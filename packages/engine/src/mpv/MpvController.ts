@@ -1,0 +1,530 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  INITIAL_PLAYER_STATE,
+  type MediaTrack,
+  type NowPlaying,
+  type PlayerCommand,
+  type PlayerState,
+  type PlayerStatus,
+  type TrackKind,
+} from '@kino/shared';
+import { TypedEmitter } from '../util/TypedEmitter.js';
+import { createLogger, errorMessage } from '../util/logger.js';
+import { MpvConnectionError, MpvIpc, type MpvEvent, type MpvPropertyChange } from './MpvIpc.js';
+import { MPV_INSTALL_HINT, locateMpv } from './locateMpv.js';
+
+const log = createLogger('mpv');
+
+/** Propriedades observadas para compor a telemetria. */
+const OBSERVED_PROPERTIES = [
+  'pause',
+  'time-pos',
+  'duration',
+  'volume',
+  'mute',
+  'speed',
+  'paused-for-cache',
+  'cache-buffering-state',
+  'demuxer-cache-duration',
+  'seeking',
+  'eof-reached',
+  'idle-active',
+  'track-list',
+  'sub-delay',
+  'fullscreen',
+] as const;
+
+/** Propriedades que mudam muitas vezes por segundo e cujo envio é limitado pelo throttle. */
+const HIGH_FREQUENCY = new Set(['time-pos', 'demuxer-cache-duration', 'cache-buffering-state']);
+
+export class PlayerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PlayerError';
+  }
+}
+
+export interface MpvControllerOptions {
+  /** `null` localiza o mpv automaticamente a cada inicialização. */
+  mpvPath: string | null;
+  extraArgs: string[];
+  fullscreen: boolean;
+  preferredSubtitleLangs: string[];
+  telemetryIntervalMs: number;
+}
+
+export interface LoadOptions {
+  title?: string;
+  startTime?: number;
+  /** Headers HTTP (ex.: `proxyHeaders.request` de addons Debrid). */
+  headers?: Record<string, string>;
+  /** Tempo máximo até o MPV abrir o arquivo (ms). Torrents podem demorar. */
+  timeoutMs?: number;
+}
+
+export interface ExternalSubtitle {
+  url: string;
+  title?: string;
+  lang?: string;
+  select?: boolean;
+}
+
+type MpvControllerEvents = {
+  state: [PlayerState];
+  /** Fim natural do arquivo (EOF). */
+  ended: [];
+  /** O processo do MPV encerrou (ex.: usuário fechou a janela). */
+  exited: [];
+};
+
+interface RawTrack {
+  id?: number;
+  type?: string;
+  title?: string;
+  lang?: string;
+  codec?: string;
+  default?: boolean;
+  external?: boolean;
+  selected?: boolean;
+  'demux-channel-count'?: number;
+}
+
+function createSocketPath(): string {
+  const suffix = `${process.pid}-${randomBytes(4).toString('hex')}`;
+  if (process.platform === 'win32') return `\\\\.\\pipe\\kino-mpv-${suffix}`;
+  return path.join(os.tmpdir(), `kino-mpv-${suffix}.sock`);
+}
+
+function toNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Gerencia o processo do MPV e expõe uma API de alto nível:
+ * carregamento de mídia, comandos de controle, faixas de áudio/legenda e telemetria contínua.
+ */
+export class MpvController extends TypedEmitter<MpvControllerEvents> {
+  private process: ChildProcess | null = null;
+  private ipc: MpvIpc | null = null;
+  private socketPath: string | null = null;
+  private starting: Promise<MpvIpc> | null = null;
+
+  private readonly props = new Map<string, unknown>();
+  private media: NowPlaying | null = null;
+  private loading = false;
+  private lastError: string | null = null;
+  /** Seek absoluto pedido enquanto o arquivo ainda abria; aplicado ao fim do carregamento. */
+  private pendingSeek: number | null = null;
+
+  private emitTimer: NodeJS.Timeout | null = null;
+  private lastEmitAt = 0;
+  private shuttingDown = false;
+
+  constructor(private readonly options: MpvControllerOptions) {
+    super();
+  }
+
+  getState(): PlayerState {
+    const audioTracks = this.tracks('audio');
+    const subtitleTracks = this.tracks('sub');
+    const bufferingActive = this.props.get('paused-for-cache') === true;
+    const cachePercent = toNumber(this.props.get('cache-buffering-state'));
+
+    return {
+      ...INITIAL_PLAYER_STATE,
+      status: this.status(),
+      position: toNumber(this.props.get('time-pos')) ?? 0,
+      duration: toNumber(this.props.get('duration')),
+      volume: toNumber(this.props.get('volume')) ?? INITIAL_PLAYER_STATE.volume,
+      muted: this.props.get('mute') === true,
+      speed: toNumber(this.props.get('speed')) ?? 1,
+      buffering: {
+        active: bufferingActive || this.loading,
+        percent: bufferingActive ? cachePercent : null,
+        cacheAheadSeconds: toNumber(this.props.get('demuxer-cache-duration')),
+      },
+      audioTracks,
+      subtitleTracks,
+      selectedAudioId: audioTracks.find((t) => t.selected)?.id ?? null,
+      selectedSubtitleId: subtitleTracks.find((t) => t.selected)?.id ?? null,
+      subtitleDelay: toNumber(this.props.get('sub-delay')) ?? 0,
+      fullscreen: this.props.get('fullscreen') === true,
+      media: this.media,
+      error: this.lastError,
+      updatedAt: Date.now(),
+    };
+  }
+
+  /** Atualiza o contexto "tocando agora" (definido pelo PlaybackService). */
+  setMedia(media: NowPlaying | null): void {
+    this.media = media;
+    this.scheduleEmit(true);
+  }
+
+  /** Indica que um carregamento está em preparação (ex.: aguardando peers do torrent). */
+  setPreparing(preparing: boolean, error: string | null = null): void {
+    this.loading = preparing;
+    this.lastError = error;
+    this.scheduleEmit(true);
+  }
+
+  /** Carrega uma URL e aguarda o MPV abrir o arquivo (`file-loaded`). */
+  async load(url: string, options: LoadOptions = {}): Promise<void> {
+    const ipc = await this.ensureRunning();
+    this.loading = true;
+    this.lastError = null;
+    this.resetMediaProps();
+    this.scheduleEmit(true);
+
+    const headerFields = Object.entries(options.headers ?? {})
+      .filter(([key]) => key.toLowerCase() !== 'user-agent')
+      .map(([key, value]) => `${key}: ${value}`);
+    const userAgent = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'user-agent')?.[1];
+
+    // Opções globais aplicadas ao próximo arquivo; redefinidas a cada carga para não vazar entre mídias.
+    await ipc.setProperty('start', options.startTime && options.startTime > 0 ? `${options.startTime}` : 'none');
+    await ipc.setProperty('force-media-title', options.title ?? '');
+    await ipc.setProperty('http-header-fields', headerFields);
+    if (userAgent) await ipc.setProperty('user-agent', userAgent);
+    await ipc.setProperty('pause', false);
+
+    const loaded = this.waitForFileLoaded(ipc, options.timeoutMs ?? 120_000);
+    try {
+      this.pendingSeek = null;
+      await ipc.command('loadfile', url, 'replace');
+      await loaded.promise;
+      this.loading = false;
+      if (this.pendingSeek !== null) {
+        const target = this.pendingSeek;
+        this.pendingSeek = null;
+        await ipc.command('seek', target, 'absolute').catch(() => undefined);
+      }
+      this.scheduleEmit(true);
+    } catch (err) {
+      loaded.cancel();
+      this.loading = false;
+      this.lastError = errorMessage(err);
+      this.scheduleEmit(true);
+      throw err instanceof PlayerError ? err : new PlayerError(errorMessage(err));
+    }
+  }
+
+  async addSubtitle(subtitle: ExternalSubtitle): Promise<void> {
+    const ipc = this.requireIpc();
+    const flag = subtitle.select ? 'select' : 'auto';
+    await ipc.command('sub-add', subtitle.url, flag, subtitle.title ?? subtitle.lang ?? 'Legenda', subtitle.lang ?? '');
+  }
+
+  /** Seleciona a primeira legenda no idioma preferido, se nenhuma estiver ativa. */
+  async autoSelectSubtitle(): Promise<void> {
+    const ipc = this.requireIpc();
+    const tracks = this.tracks('sub');
+    if (tracks.some((t) => t.selected)) return;
+    for (const lang of this.options.preferredSubtitleLangs) {
+      const match = tracks.find((t) => t.lang?.toLowerCase() === lang.toLowerCase());
+      if (match) {
+        await ipc.setProperty('sid', match.id);
+        return;
+      }
+    }
+  }
+
+  async execute(command: PlayerCommand): Promise<void> {
+    const ipc = this.requireIpc();
+    switch (command.type) {
+      case 'play':
+        await ipc.setProperty('pause', false);
+        return;
+      case 'pause':
+        await ipc.setProperty('pause', true);
+        return;
+      case 'togglePause':
+        await ipc.command('cycle', 'pause');
+        return;
+      case 'stop':
+        await ipc.command('stop');
+        this.media = null;
+        this.loading = false;
+        this.lastError = null;
+        this.resetMediaProps();
+        this.scheduleEmit(true);
+        return;
+      case 'seek': {
+        if (!Number.isFinite(command.position)) throw new PlayerError('Posição de seek inválida.');
+        const mode = command.mode ?? 'absolute';
+        if (this.loading) {
+          // O mpv recusa seek antes de abrir o arquivo: guarda o destino absoluto e ignora relativos.
+          if (mode === 'absolute') this.pendingSeek = Math.max(0, command.position);
+          return;
+        }
+        const target = mode === 'percent' ? clamp(command.position, 0, 100) : command.position;
+        await ipc.command('seek', target, mode === 'percent' ? 'absolute-percent' : mode);
+        return;
+      }
+      case 'setVolume':
+        await ipc.setProperty('volume', clamp(command.volume, 0, 130));
+        return;
+      case 'changeVolume':
+        // `add` é atômico no mpv (respeita volume-max): toques rápidos não se anulam.
+        await ipc.command('add', 'volume', command.delta);
+        return;
+      case 'setMuted':
+        await ipc.setProperty('mute', command.muted);
+        return;
+      case 'setSpeed':
+        await ipc.setProperty('speed', clamp(command.speed, 0.25, 4));
+        return;
+      case 'selectAudio':
+        await ipc.setProperty('aid', command.trackId);
+        return;
+      case 'selectSubtitle':
+        await ipc.setProperty('sid', command.trackId === null ? 'no' : command.trackId);
+        return;
+      case 'addSubtitle':
+        await this.addSubtitle(command);
+        return;
+      case 'setSubtitleDelay':
+        await ipc.setProperty('sub-delay', command.seconds);
+        return;
+      case 'setFullscreen':
+        await ipc.setProperty('fullscreen', command.fullscreen);
+        return;
+    }
+  }
+
+  get isRunning(): boolean {
+    return this.ipc?.connected === true;
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    if (this.emitTimer) clearTimeout(this.emitTimer);
+    const proc = this.process;
+    const ipc = this.ipc;
+    if (ipc?.connected) await ipc.command('quit').catch(() => undefined);
+    ipc?.close();
+    if (proc && proc.exitCode === null) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          proc.kill('SIGKILL');
+          resolve();
+        }, 2_000);
+        proc.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    this.cleanupSocketFile();
+  }
+
+  /** Inicia o MPV (se necessário) e retorna o IPC conectado. */
+  private ensureRunning(): Promise<MpvIpc> {
+    if (this.ipc?.connected) return Promise.resolve(this.ipc);
+    if (this.starting) return this.starting;
+    this.starting = this.spawnMpv().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  private async spawnMpv(): Promise<MpvIpc> {
+    this.cleanupSocketFile();
+    const socketPath = createSocketPath();
+    this.socketPath = socketPath;
+
+    const args = [
+      '--idle=yes',
+      `--input-ipc-server=${socketPath}`,
+      '--keep-open=yes',
+      '--no-terminal',
+      '--title=${?media-title:${media-title}}${!media-title:KINO}',
+      '--osc=yes',
+      '--hr-seek=yes',
+      '--cache=yes',
+      '--demuxer-max-bytes=200MiB',
+      '--demuxer-max-back-bytes=100MiB',
+      '--demuxer-readahead-secs=30',
+      '--network-timeout=60',
+      '--ytdl=yes',
+      '--sub-auto=fuzzy',
+      `--slang=${this.options.preferredSubtitleLangs.join(',')}`,
+      ...(this.options.fullscreen ? ['--fs'] : []),
+      ...this.options.extraArgs,
+    ];
+
+    const mpvPath = locateMpv(this.options.mpvPath);
+    log.info(`Iniciando mpv (${mpvPath}).`);
+    const child = spawn(mpvPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false });
+    this.process = child;
+
+    const spawnFailure = new Promise<never>((_, reject) => {
+      child.once('error', (err: NodeJS.ErrnoException) => {
+        const message =
+          err.code === 'ENOENT'
+            ? `O player mpv não está instalado. ${MPV_INSTALL_HINT}`
+            : `Falha ao iniciar o mpv: ${err.message}`;
+        reject(new PlayerError(message));
+      });
+      child.once('exit', (code) => reject(new PlayerError(`mpv encerrou durante a inicialização (código ${code}).`)));
+    });
+    spawnFailure.catch(() => undefined);
+
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      for (const line of chunk.split(/\r?\n/)) if (line.trim()) log.debug(`stderr: ${line.trim()}`);
+    });
+    child.once('exit', (code, signal) => this.onProcessExit(child, code, signal));
+
+    const ipc = new MpvIpc(socketPath);
+    await Promise.race([ipc.connect(10_000), spawnFailure]);
+    this.ipc = ipc;
+
+    ipc.on('property-change', (change) => this.onPropertyChange(change));
+    ipc.on('event', (event) => this.onEvent(event));
+    ipc.on('close', () => {
+      if (this.ipc === ipc) this.ipc = null;
+    });
+
+    for (const name of OBSERVED_PROPERTIES) await ipc.observeProperty(name);
+    log.info('mpv conectado via IPC.');
+    return ipc;
+  }
+
+  private onProcessExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.process !== child) return;
+    this.process = null;
+    this.ipc?.close();
+    this.ipc = null;
+    this.cleanupSocketFile();
+    this.media = null;
+    this.loading = false;
+    this.props.clear();
+    if (!this.shuttingDown) {
+      log.info(`mpv encerrado (código ${code ?? 'n/a'}${signal ? `, sinal ${signal}` : ''}).`);
+      this.emit('exited');
+      this.scheduleEmit(true);
+    }
+  }
+
+  private waitForFileLoaded(ipc: MpvIpc, timeoutMs: number): { promise: Promise<void>; cancel: () => void } {
+    let cancel = (): void => undefined;
+    const promise = new Promise<void>((resolve, reject) => {
+      let started = false;
+      const timer = setTimeout(() => finish(new PlayerError('Tempo esgotado ao abrir a mídia no mpv.')), timeoutMs);
+      const onEvent = (event: MpvEvent): void => {
+        if (event.event === 'start-file') started = true;
+        else if (event.event === 'file-loaded' && started) finish();
+        else if (event.event === 'end-file' && started && event.reason === 'error') {
+          const detail = typeof event.file_error === 'string' ? event.file_error : 'erro desconhecido';
+          finish(new PlayerError(`mpv não conseguiu abrir a mídia: ${detail}.`));
+        }
+      };
+      const onClose = (): void => finish(new MpvConnectionError('mpv encerrou durante o carregamento.'));
+      const finish = (err?: Error): void => {
+        clearTimeout(timer);
+        ipc.off('event', onEvent);
+        ipc.off('close', onClose);
+        if (err) reject(err);
+        else resolve();
+      };
+      cancel = () => finish();
+      ipc.on('event', onEvent);
+      ipc.on('close', onClose);
+    });
+    return { promise, cancel };
+  }
+
+  private onPropertyChange(change: MpvPropertyChange): void {
+    this.props.set(change.name, change.data);
+    if (change.name === 'eof-reached' && change.data === true && this.media) this.emit('ended');
+    this.scheduleEmit(!HIGH_FREQUENCY.has(change.name));
+  }
+
+  private onEvent(event: MpvEvent): void {
+    if (event.event === 'end-file' && event.reason === 'error') {
+      this.lastError = typeof event.file_error === 'string' ? event.file_error : 'Erro de reprodução.';
+      this.scheduleEmit(true);
+    } else if (event.event === 'shutdown') {
+      log.info('mpv solicitou encerramento.');
+    }
+  }
+
+  private status(): PlayerStatus {
+    if (this.loading) return 'loading';
+    if (this.lastError) return 'error';
+    if (!this.media || this.props.get('idle-active') === true) return 'idle';
+    if (this.props.get('eof-reached') === true) return 'ended';
+    if (this.props.get('paused-for-cache') === true) return 'buffering';
+    if (this.props.get('seeking') === true && this.props.get('pause') !== true) return 'buffering';
+    if (this.props.get('pause') === true) return 'paused';
+    return 'playing';
+  }
+
+  private tracks(kind: TrackKind): MediaTrack[] {
+    const raw = this.props.get('track-list');
+    if (!Array.isArray(raw)) return [];
+    return (raw as RawTrack[])
+      .filter((t) => t.type === kind && typeof t.id === 'number')
+      .map((t) => ({
+        id: t.id as number,
+        kind,
+        title: t.title ?? null,
+        lang: t.lang ?? null,
+        codec: t.codec ?? null,
+        isDefault: t.default === true,
+        isExternal: t.external === true,
+        selected: t.selected === true,
+        channels: typeof t['demux-channel-count'] === 'number' ? t['demux-channel-count'] : null,
+      }));
+  }
+
+  private resetMediaProps(): void {
+    for (const key of ['time-pos', 'duration', 'track-list', 'eof-reached', 'paused-for-cache', 'demuxer-cache-duration']) {
+      this.props.delete(key);
+    }
+  }
+
+  /** Emite o estado imediatamente para mudanças discretas e com throttle para telemetria contínua. */
+  private scheduleEmit(immediate: boolean): void {
+    if (this.shuttingDown) return;
+    const elapsed = Date.now() - this.lastEmitAt;
+    if (immediate || elapsed >= this.options.telemetryIntervalMs) {
+      if (this.emitTimer) {
+        clearTimeout(this.emitTimer);
+        this.emitTimer = null;
+      }
+      this.lastEmitAt = Date.now();
+      this.emit('state', this.getState());
+      return;
+    }
+    if (this.emitTimer) return;
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = null;
+      this.lastEmitAt = Date.now();
+      this.emit('state', this.getState());
+    }, this.options.telemetryIntervalMs - elapsed);
+  }
+
+  private requireIpc(): MpvIpc {
+    if (!this.ipc?.connected) throw new PlayerError('O player não está em execução.');
+    return this.ipc;
+  }
+
+  private cleanupSocketFile(): void {
+    if (process.platform === 'win32' || !this.socketPath) return;
+    try {
+      fs.unlinkSync(this.socketPath);
+    } catch {
+      /* socket inexistente */
+    }
+  }
+}
