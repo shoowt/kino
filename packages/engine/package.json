@@ -1,0 +1,24 @@
+{
+  "name": "@kino/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Motor local do KINO: addons do Stremio, streaming de torrent com Range e controle do mpv.",
+  "type": "module",
+  "main": "./dist/engine.js",
+  "types": "./dist/engine.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/engine.d.ts",
+      "import": "./dist/engine.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@kino/shared": "0.1.0",
+    "torrent-stream": "^1.2.1"
+  }
+}
