@@ -6,7 +6,7 @@ Filmes e séries no terminal, com os addons do Stremio. A navegação (catálogo
 
 ```
 packages/shared   Tipos do protocolo de addons do Stremio e do player
-packages/engine   Motor: addons, torrent com servidor HTTP Range, controle do mpv via IPC, salas
+packages/engine   Motor: addons, torrent com servidor HTTP Range, controle do mpv via IPC, salas, amigos
 apps/cli          Comando `kino`
 ```
 
@@ -88,6 +88,7 @@ kino info tt0903747               # detalhes
 kino catalogos                    # catálogos de todos os addons; abrir com: kino catalogo <n>
 kino sala                         # assistir junto (criar ou entrar em uma sala)
 kino entrar ABCDE-23456           # entrar na sala de alguém
+kino amigos                       # amigos: ver quem está online e chamar para assistir
 kino addons                       # gerenciar addons
 kino addons add <url>             # instalar (manifest.json ou stremio://)
 kino addons remove <n|url|nome>   # remover
@@ -126,6 +127,22 @@ Bom saber:
 - O link da fonte escolhida é enviado aos convidados. Se o seu addon usa um serviço pago (debrid), esse link pode conter a sua chave: passe o código só para quem você confia.
 - Fontes de addons que rodam no seu próprio computador (`127.0.0.1`) não abrem para os convidados.
 
+## Amigos
+
+Para não precisar passar o código da sala toda vez, adicione quem sempre assiste com você. Não tem cadastro, senha nem servidor.
+
+1. Abra **Amigos** no menu (ou `kino amigos`), escolha um apelido e aperte `c` para ver o seu código. Ele é sempre o mesmo.
+2. Mande o código para a pessoa. Ela abre **Amigos**, aperta `a` e cola.
+3. O pedido aparece no seu KINO. Depois de aceitar, um vê quando o outro está online.
+4. Escolha o amigo e **Chamar para assistir junto**: o convite aparece no menu dele, e é só aceitar.
+
+Bom saber:
+
+- Pedidos e convites só chegam quando os dois estão com o KINO aberto.
+- A conexão é direta, então seus amigos, e quem tiver o seu código, podem descobrir o seu IP. Passe o código só para quem você conhece. Com `o` você aparece offline e fica desconectado dos amigos.
+- Quem você recusa ou remove não consegue mais se conectar a você. Para voltar atrás, adicione o código da pessoa.
+- Sua identidade e a lista ficam em `amigos.json`, na pasta de dados do KINO. Guarde uma cópia antes de formatar o computador e não mande esse arquivo para ninguém: quem o tiver se passa por você.
+
 ## Configuração (variáveis de ambiente)
 
 | Variável | Padrão | Descrição |
@@ -139,7 +156,7 @@ Bom saber:
 | `KINO_MPV_FULLSCREEN` | `0` | Abrir o mpv em tela cheia |
 | `KINO_SUBTITLE_LANGS` | `por,pob,pt,eng` | Ordem de preferência das legendas |
 | `KINO_TORRENT_IDLE_TIMEOUT_MS` | `300000` | Libera torrents sem uso |
-| `KINO_ROOM_BOOTSTRAP` | rede pública | Nós iniciais da rede das salas (`host:porta`, separados por vírgula) |
+| `KINO_ROOM_BOOTSTRAP` | rede pública | Nós iniciais da rede das salas e dos amigos (`host:porta`, separados por vírgula) |
 | `KINO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (logs vão para `kino.log`; `-v` mostra no terminal) |
 
 O mpv é procurado no PATH, nas pastas do winget (`Program Files\MPV Player`, `WinGet\Links`), do Scoop e do Chocolatey e em `/usr/bin` e `/usr/local/bin`.

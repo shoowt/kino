@@ -5,6 +5,7 @@ import { addAddon, manageAddons, printAddons, removeAddon } from './commands/add
 import { catalogs, info, play, search, showGenres, showList } from './commands/browse.js';
 import { CliError, createContext, disposeContext, type Ctx } from './context.js';
 import { parseType, type ListName } from './flows/catalogs.js';
+import { friendsCommand } from './flows/friends.js';
 import { mainMenu } from './flows/menu.js';
 import { hostRoom, joinRoom, roomMenu } from './flows/room.js';
 import { releaseKeyboard } from './ui/keyboard.js';
@@ -27,6 +28,11 @@ ${pc.bold('Uso')}
   kino sala                          assistir junto    ${pc.dim('(criar uma sala ou entrar em uma)')}
   kino sala criar                    criar uma sala e receber o código
   kino sala entrar <código>          entrar na sala de alguém ${pc.dim('(alias: kino entrar <código>)')}
+  kino amigos                        ver amigos e chamar para assistir
+  kino amigos codigo                 mostrar o seu código de amigo
+  kino amigos add <código>           adicionar um amigo
+  kino amigos nome <apelido>         trocar o seu apelido
+  kino amigos remover <nome>         remover um amigo
   kino addons                        listar addons      ${pc.dim('(interativo no terminal)')}
   kino addons add <url>              instalar addon (manifest.json ou stremio://)
   kino addons remove <n|url|nome>    remover addon
@@ -164,6 +170,13 @@ async function run(ctx: Ctx, command: string | undefined, args: string[], values
       else throw new CliError(`Subcomando desconhecido: sala ${sub}`);
       return;
     }
+    case 'amigos':
+    case 'amigo':
+    case 'friends':
+      await friendsCommand(ctx, args, values.name, isInteractive && !ctx.flags.list && !ctx.flags.json);
+      // Uma sala aberta pela lista de amigos continua no menu.
+      if (ctx.engine.room) await mainMenu(ctx);
+      return;
     case 'addons':
     case 'addon': {
       const [sub, ...rest] = args;

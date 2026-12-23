@@ -1,22 +1,15 @@
-import { normalizeRoomCode, type RoomGuest, type RoomHost } from '@kino/engine';
-import os from 'node:os';
+import { normalizeRoomCode, type Friend, type RoomGuest, type RoomHost } from '@kino/engine';
 import pc from 'picocolors';
 import type { Ctx } from '../context.js';
 import { ask, BACK, choose, liveScreen, notice, setStatusLine } from '../ui/prompt.js';
 import { columns, errorLine, withSpinner } from '../ui/term.js';
+import { startFriends, systemName } from './friends.js';
 import { runPlayer } from './player.js';
 import { activityText, peopleLines, roomLine } from './roomText.js';
 
-function defaultName(): string {
-  try {
-    return os.userInfo().username;
-  } catch {
-    return 'Convidado';
-  }
-}
-
-async function askName(given: string | undefined): Promise<string | typeof BACK> {
-  return given?.trim() || ask('Seu nome na sala', { default: defaultName() });
+/** Quem usa os amigos já tem um apelido e não precisa informar o nome de novo. */
+async function askName(ctx: Ctx, given: string | undefined): Promise<string | typeof BACK> {
+  return given?.trim() || ctx.engine.friends.name || ask('Seu nome na sala', { default: systemName() });
 }
 
 /** Menu "Assistir junto": cria, entra ou mostra a sala já aberta. */
@@ -34,28 +27,65 @@ export async function roomMenu(ctx: Ctx, name?: string): Promise<void> {
   else if (action === 'join') await joinRoom(ctx, undefined, name);
 }
 
-export async function hostRoom(ctx: Ctx, givenName?: string): Promise<void> {
-  const name = await askName(givenName);
+/** Abre uma sala, ou usa a que já está aberta, e chama `friend` para ela. */
+export async function hostRoom(ctx: Ctx, givenName?: string, friend?: Friend): Promise<void> {
+  if (friend && ctx.engine.room?.role === 'host') {
+    await lobby(ctx, ctx.engine.room, friend);
+    return;
+  }
+  const name = await askName(ctx, givenName);
   if (name === BACK) return;
+  startFriends(ctx);
   const room = await withSpinner('Abrindo a sala…', ctx.engine.createRoom(name));
-  setStatusLine(() => (ctx.engine.room === room ? roomLine(room.view, columns() - 1) : null));
-  await lobby(ctx, room);
+  setStatusLine('room', () => (ctx.engine.room === room ? roomLine(room.view, columns() - 1) : null));
+  await lobby(ctx, room, friend);
 }
 
 /** Mostra o código e quem já entrou. Sair daqui mantém a sala aberta. */
-async function lobby(ctx: Ctx, room: RoomHost): Promise<void> {
-  const key = await liveScreen(
-    () => [
-      `Código da sala: ${pc.bold(pc.cyan(room.code))}`,
-      pc.dim(`Quem for assistir junto roda: kino entrar ${room.code}`),
-      '',
-      'Na sala',
-      ...peopleLines(room.view),
-      '',
-      pc.dim('enter escolher o que assistir · x fechar a sala'),
-    ],
-    ['return', 'x'],
-  );
+async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
+  const { friends } = ctx.engine;
+  let news = '';
+  const call = (target: Friend): void => {
+    try {
+      friends.invite(target.key, room.code);
+      news = `Convite enviado para ${target.name}.`;
+    } catch (err) {
+      news = (err as Error).message;
+    }
+  };
+  const off = friends.on('declined', (name) => {
+    news = `${name} não pode agora.`;
+  });
+  if (friend) call(friend);
+
+  let key: 'return' | 'x' | 'c' | typeof BACK | null;
+  try {
+    for (;;) {
+      key = await liveScreen(
+        () => [
+          `Código da sala: ${pc.bold(pc.cyan(room.code))}`,
+          pc.dim(`Quem for assistir junto roda: kino entrar ${room.code}`),
+          '',
+          'Na sala',
+          ...peopleLines(room.view),
+          '',
+          ...(news ? [pc.yellow(news), ''] : []),
+          pc.dim(`enter escolher o que assistir${friends.name ? ' · c chamar amigo' : ''} · x fechar a sala`),
+        ],
+        friends.name ? ['return', 'x', 'c'] : ['return', 'x'],
+      );
+      if (key !== 'c') break;
+      const online = friends.list.filter((f) => f.online);
+      if (online.length === 0) {
+        news = 'Nenhum amigo online agora.';
+        continue;
+      }
+      const picked = await choose('Chamar quem?', online.map((f) => ({ value: f, name: f.name ?? f.code })));
+      if (picked !== BACK) call(picked);
+    }
+  } finally {
+    off();
+  }
   if (key !== 'x') return;
   await withSpinner('Fechando a sala…', ctx.engine.leaveRoom());
   notice(pc.dim('■ Sala fechada.'));
@@ -69,7 +99,7 @@ export async function joinRoom(ctx: Ctx, givenCode?: string, givenName?: string)
     if (typed === BACK) return;
     code = typed;
   }
-  const name = await askName(givenName);
+  const name = await askName(ctx, givenName);
   if (name === BACK) return;
   const room = await withSpinner('Entrando na sala…', ctx.engine.joinRoom(code, name));
   await followRoom(ctx, room);

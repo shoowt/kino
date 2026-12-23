@@ -44,11 +44,11 @@ export function usedScreens(): boolean {
   return screensShown;
 }
 
-/** Linha fixa abaixo da marca em todas as telas (ex.: sala aberta). */
-let statusLine: () => string | null = () => null;
+/** Linhas fixas abaixo da marca em todos os menus (ex.: sala aberta). */
+const statusLines = new Map<string, () => string | null>();
 
-export function setStatusLine(provider: () => string | null): void {
-  statusLine = provider;
+export function setStatusLine(name: string, provider: () => string | null): void {
+  statusLines.set(name, provider);
 }
 
 export function notice(line: string): void {
@@ -81,8 +81,8 @@ function paintScreen(lines: string[]): void {
 /** Cada menu é uma tela nova: limpa, mostra a marca, o cabeçalho e os avisos pendentes. */
 function beginScreen(header: string[] = []): number {
   screensShown = true;
-  const status = statusLine();
-  const lines = [pc.bold('K I N O'), ...(status ? [status] : []), '', ...header];
+  const status = [...statusLines.values()].map((line) => line()).filter((line) => line !== null);
+  const lines = [pc.bold('K I N O'), ...status, '', ...header];
   if (header.length > 0) lines.push('');
   if (pendingNotices.length > 0) lines.push(...pendingNotices.splice(0), '');
   paintScreen(lines);
@@ -90,9 +90,12 @@ function beginScreen(header: string[] = []): number {
 }
 
 /** Executa um prompt do inquirer com Esc mapeado para "voltar". */
-async function withEscape<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T | Back> {
+async function withEscape<T>(run: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T | Back> {
   listenKeys();
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort);
   const onKey = (_: string, key: { name?: string } | undefined) => {
     if (key?.name === 'escape') controller.abort();
   };
@@ -106,13 +109,15 @@ async function withEscape<T>(run: (signal: AbortSignal) => Promise<T>): Promise<
     throw err;
   } finally {
     process.stdin.off('keypress', onKey);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
+/** Com `signal`, o menu também fecha quando ele aborta, e o resultado é `BACK`. */
 export function choose<T>(
   message: string,
   choices: ReadonlyArray<ChoiceItem<T> | Separator>,
-  options: { default?: T; pageSize?: number } & ScreenOptions = {},
+  options: { default?: T; pageSize?: number; signal?: AbortSignal } & ScreenOptions = {},
 ): Promise<T | Back> {
   const used = beginScreen(options.header);
   const rows = process.stdout.rows ?? 24;
@@ -130,17 +135,20 @@ export function choose<T>(
       },
       { signal, clearPromptOnDone: true },
     ),
+    options.signal,
   );
 }
 
 /**
  * Tela que se redesenha sozinha até uma tecla de `keys` (ou Esc) ser pressionada ou `signal` abortar.
  * Retorna a tecla, `BACK` para Esc ou `null` se foi interrompida por `signal`.
+ * As teclas de `handlers` agem sem sair da tela.
  */
 export function liveScreen<K extends string>(
   render: () => string[],
   keys: readonly K[],
   signal?: AbortSignal,
+  handlers: Record<string, () => void> = {},
 ): Promise<K | Back | null> {
   const { stdin, stdout } = process;
   return new Promise((resolve, reject) => {
@@ -168,7 +176,12 @@ export function liveScreen<K extends string>(
       else if (key?.name === 'escape') finish(BACK);
       else {
         const match = keys.find((k) => k === (key?.name ?? str));
+        const handler = handlers[key?.name ?? ''];
         if (match) finish(match);
+        else if (handler) {
+          handler();
+          draw();
+        }
       }
     };
 

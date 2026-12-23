@@ -23,7 +23,9 @@ declare module 'hyperdht' {
     constructor(options?: { bootstrap?: string[] });
     static keyPair(seed?: Buffer): KeyPair;
     createServer(onConnection: (socket: NoiseSocket) => void): DhtServer;
-    connect(publicKey: Buffer): NoiseSocket;
+    /** `firewall` retorna `true` para recusar a conexão antes de ela abrir. */
+    createServer(options: { firewall?: (remotePublicKey: Buffer) => boolean }, onConnection: (socket: NoiseSocket) => void): DhtServer;
+    connect(publicKey: Buffer, options?: { keyPair?: KeyPair }): NoiseSocket;
     destroy(options?: { force?: boolean }): Promise<void>;
   }
 }

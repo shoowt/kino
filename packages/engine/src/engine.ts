@@ -4,6 +4,7 @@ import { AddonAggregator } from './addons/AddonAggregator.js';
 import { AddonClient } from './addons/AddonClient.js';
 import { AddonStore } from './addons/AddonStore.js';
 import { loadConfig, type EngineConfig } from './config.js';
+import { FriendService } from './friends/FriendService.js';
 import { CompatMode } from './mpv/compat.js';
 import { MpvController } from './mpv/MpvController.js';
 import { PlaybackService } from './playback/PlaybackService.js';
@@ -26,6 +27,7 @@ export class KinoEngine {
   readonly streamServer: StreamServer;
   readonly player: MpvController;
   readonly playback: PlaybackService;
+  readonly friends: FriendService;
 
   /** Sala aberta neste processo, como anfitrião ou convidado. */
   room: RoomHost | RoomGuest | null = null;
@@ -52,6 +54,7 @@ export class KinoEngine {
       compat: new CompatMode(path.join(this.config.dataDir, 'mpv-compat.json'), this.config.mpvCompat),
     });
     this.playback = new PlaybackService(this.addons, this.torrents, this.streamServer, this.player);
+    this.friends = new FriendService({ dataDir: this.config.dataDir, bootstrap: this.config.roomBootstrap });
   }
 
   async start(): Promise<void> {
@@ -90,6 +93,7 @@ export class KinoEngine {
     this.room = room;
     room.on('closed', () => {
       if (this.room === room) this.room = null;
+      this.friends.cancelInvites();
     });
   }
 
@@ -97,7 +101,7 @@ export class KinoEngine {
     if (!this.started) return;
     this.started = false;
     await this.leaveRoom();
-    await this.player.shutdown();
+    await Promise.all([this.friends.stop(), this.player.shutdown()]);
     await this.streamServer.stop();
     await this.torrents.destroyAll();
     log.info('KINO engine encerrado.');
@@ -107,6 +111,8 @@ export class KinoEngine {
 export { loadConfig, type EngineConfig } from './config.js';
 export { AddonAggregator, AddonNotFoundError, ProtectedAddonError } from './addons/AddonAggregator.js';
 export { AddonClient, AddonRequestError } from './addons/AddonClient.js';
+export { FriendError, FriendService, type Friend, type FriendInvite } from './friends/FriendService.js';
+export { formatFriendCode, parseFriendCode } from './friends/code.js';
 export { MpvController, PlayerError } from './mpv/MpvController.js';
 export { MpvIpc, MpvCommandError, MpvConnectionError } from './mpv/MpvIpc.js';
 export { PlaybackService, PlaybackError } from './playback/PlaybackService.js';

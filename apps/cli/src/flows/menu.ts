@@ -2,17 +2,28 @@ import pc from 'picocolors';
 import { manageAddons } from '../commands/addons.js';
 import { catalogs, search, showList } from '../commands/browse.js';
 import type { Ctx } from '../context.js';
+import { answerInvites, friendsMenu, pendingRequests, startFriends, wakeOnFriends } from './friends.js';
 import { roomMenu } from './room.js';
 import { ask, BACK, choose, notice, Separator } from '../ui/prompt.js';
 import { errorLine } from '../ui/term.js';
 
-type MenuAction = 'search' | 'popular' | 'rated' | 'new' | 'catalogs' | 'room' | 'addons' | 'quit';
+type MenuAction = 'search' | 'popular' | 'rated' | 'new' | 'catalogs' | 'room' | 'friends' | 'addons' | 'quit';
 
 /** Menu principal (`kino` sem argumentos). */
 export async function mainMenu(ctx: Ctx): Promise<void> {
   let last: MenuAction = 'search';
+  startFriends(ctx);
 
   for (;;) {
+    try {
+      if (await answerInvites(ctx)) continue;
+    } catch (err) {
+      if ((err as Error).name === 'QuitSignal') throw err;
+      notice(errorLine((err as Error).message));
+      continue;
+    }
+    const requests = pendingRequests(ctx);
+    const wake = wakeOnFriends(ctx);
     const action: MenuAction | typeof BACK = await choose<MenuAction>(
       'O que vamos assistir?',
       [
@@ -22,12 +33,15 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
         { value: 'new', name: 'Lançamentos' },
         { value: 'catalogs', name: 'Outros catálogos' },
         { value: 'room', name: ctx.engine.room ? 'Sala aberta' : 'Assistir junto' },
+        { value: 'friends', name: `Amigos${requests > 0 ? pc.yellow(`  ${requests} ${requests === 1 ? 'pedido novo' : 'pedidos novos'}`) : ''}` },
         new Separator(' '),
         { value: 'addons', name: 'Addons' },
         { value: 'quit', name: pc.dim('Sair') },
       ],
-      { default: last },
+      { default: last, signal: wake.signal },
     );
+    wake.dispose();
+    if (action === BACK && wake.signal.aborted) continue;
     if (action === BACK || action === 'quit') return;
     last = action;
 
@@ -48,6 +62,9 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
           break;
         case 'room':
           await roomMenu(ctx);
+          break;
+        case 'friends':
+          await friendsMenu(ctx);
           break;
         case 'addons':
           await manageAddons(ctx);
