@@ -12,54 +12,29 @@ apps/cli          Comando `kino`
 
 ## Primeiros passos
 
-### 1. Instale o Node.js e o mpv
+### 1. Baixe e abra
 
-O KINO precisa do Node.js 20.10 ou mais novo (para rodar) e do mpv (o player que abre o vídeo).
-
-**Windows** (PowerShell):
+**Windows** (PowerShell, com o [Git](https://git-scm.com) instalado):
 
 ```powershell
-winget install OpenJS.NodeJS.LTS
-winget install shinchiro.mpv
+git clone https://github.com/shoowt/kino.git
+cd kino
+.\kino
 ```
 
-**Linux** (Debian/Ubuntu):
+**Linux** (com Git, Node.js 20.10 ou mais novo e mpv instalados):
 
 ```bash
-sudo apt install nodejs npm mpv
+git clone https://github.com/shoowt/kino.git
+cd kino
+./kino.sh
 ```
 
-Confira a versão com `node -v`. Se for menor que 20.10, instale uma versão nova pelo [site do Node.js](https://nodejs.org).
+Na primeira vez, o KINO baixa as dependências, compila e cria o comando `kino`. No Windows, ele também se oferece para instalar o Node.js e o mpv (o player que abre o vídeo) se faltarem. Se algo falhar, os detalhes ficam em `kino-setup.log`.
 
-Feche e abra o terminal depois de instalar, para que os novos comandos sejam reconhecidos.
+Depois disso, abra um terminal novo e digite `kino` em qualquer pasta. Não apague nem mova a pasta baixada: o comando usa os arquivos dela.
 
-### 2. Baixe o KINO
-
-Copie a pasta do projeto para o seu computador: clone o repositório com `git clone` ou baixe o `.zip` e extraia. Depois abra um terminal **dentro da pasta** `Kino`:
-
-```powershell
-cd caminho\para\Kino
-```
-
-### 3. Instale e crie o comando `kino`
-
-Na pasta do projeto:
-
-```bash
-npm install       # baixa as dependências
-npm run build     # compila o KINO
-npm link          # cria o comando `kino` para usar em qualquer terminal
-```
-
-Abra um terminal novo e teste:
-
-```bash
-kino --help
-```
-
-Se o `npm link` não funcionar, dá para usar o KINO de dentro da pasta do projeto com `npm run kino -- <comando>` (exemplo: `npm run kino -- popular filmes`).
-
-### 4. Adicione um addon de streams
+### 2. Adicione um addon de streams
 
 O KINO já vem com o **Cinemeta**, que fornece catálogos, busca e detalhes dos títulos, mas **não fornece os vídeos**. Para assistir, instale pelo menos um addon de streams compatível com o Stremio, colando a URL do `manifest.json` dele:
 
@@ -69,7 +44,7 @@ kino addons add https://endereco-do-addon/manifest.json
 
 Também funciona pelo menu: `kino` → **Addons** → **Instalar addon**. Links `stremio://` são aceitos.
 
-### 5. Assista
+### 3. Assista
 
 ```bash
 kino
@@ -79,11 +54,10 @@ Escolha **Populares**, **Mais bem avaliados**, **Lançamentos** ou **Buscar**. D
 
 ### Atualizar e desinstalar
 
-Para atualizar, substitua os arquivos pela versão nova e rode de novo na pasta do projeto:
+Para atualizar, rode na pasta do projeto. Na próxima vez que abrir, o KINO instala e compila o que mudou:
 
 ```bash
-npm install
-npm run build
+git pull
 ```
 
 Para remover o comando `kino`:
