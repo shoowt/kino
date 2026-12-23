@@ -1,6 +1,6 @@
 import { input, select, Separator } from '@inquirer/prompts';
-import readline from 'node:readline';
 import pc from 'picocolors';
+import { listenKeys } from './keyboard.js';
 
 export { Separator };
 
@@ -65,21 +65,33 @@ export function clearScreen(): void {
   if (process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
 }
 
+/**
+ * Desenha uma tela inteira por cima da anterior, de uma vez só. Apagar tudo antes de escrever
+ * deixaria a tela vazia por um instante, o que aparece como piscada.
+ */
+function paintScreen(lines: string[]): void {
+  if (!process.stdout.isTTY) {
+    process.stdout.write(`${lines.join('\n')}\n`);
+    return;
+  }
+  const body = lines.map((line) => `${line}\x1b[K\n`).join('');
+  process.stdout.write(`\x1b[?2026h\x1b[3J\x1b[H${body}\x1b[J\x1b[?2026l`);
+}
+
 /** Cada menu é uma tela nova: limpa, mostra a marca, o cabeçalho e os avisos pendentes. */
 function beginScreen(header: string[] = []): number {
   screensShown = true;
-  clearScreen();
   const status = statusLine();
   const lines = [pc.bold('K I N O'), ...(status ? [status] : []), '', ...header];
   if (header.length > 0) lines.push('');
   if (pendingNotices.length > 0) lines.push(...pendingNotices.splice(0), '');
-  process.stdout.write(`${lines.join('\n')}\n`);
+  paintScreen(lines);
   return lines.length;
 }
 
 /** Executa um prompt do inquirer com Esc mapeado para "voltar". */
 async function withEscape<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T | Back> {
-  readline.emitKeypressEvents(process.stdin);
+  listenKeys();
   const controller = new AbortController();
   const onKey = (_: string, key: { name?: string } | undefined) => {
     if (key?.name === 'escape') controller.abort();
@@ -136,18 +148,16 @@ export function liveScreen<K extends string>(
     const notices = pendingNotices.splice(0);
     if (notices.length > 0) notices.push('');
     const draw = () => {
-      const content = [pc.bold('K I N O'), '', ...notices, ...render()].join('\n');
-      if (content === previous) return;
-      previous = content;
-      clearScreen();
-      stdout.write(`${content}\n`);
+      const content = [pc.bold('K I N O'), '', ...notices, ...render()];
+      const key = content.join('\n');
+      if (key === previous) return;
+      previous = key;
+      paintScreen(content);
     };
     const finish = (result: K | Back | null | Error) => {
       clearInterval(timer);
       stdin.off('keypress', onKey);
       signal?.removeEventListener('abort', onAbort);
-      if (stdin.isTTY) stdin.setRawMode(false);
-      stdin.pause();
       stdout.write('\x1b[?25h');
       if (result instanceof Error) reject(result);
       else resolve(result);
@@ -163,9 +173,7 @@ export function liveScreen<K extends string>(
     };
 
     screensShown = true;
-    readline.emitKeypressEvents(stdin);
-    if (stdin.isTTY) stdin.setRawMode(true);
-    stdin.resume();
+    listenKeys();
     stdin.on('keypress', onKey);
     stdout.write('\x1b[?25l');
     const timer = setInterval(draw, 200);

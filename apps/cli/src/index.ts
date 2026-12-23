@@ -7,6 +7,7 @@ import { CliError, createContext, disposeContext, type Ctx } from './context.js'
 import { parseType, type ListName } from './flows/catalogs.js';
 import { mainMenu } from './flows/menu.js';
 import { hostRoom, joinRoom, roomMenu } from './flows/room.js';
+import { releaseKeyboard } from './ui/keyboard.js';
 import { clearScreen, flushNotices, usedScreens } from './ui/prompt.js';
 import { errorLine, isInteractive } from './ui/term.js';
 
@@ -222,6 +223,7 @@ async function main(): Promise<number> {
       code = 1;
     }
   } finally {
+    releaseKeyboard();
     if (process.stdout.isTTY) process.stdout.write('\x1b[?25h');
     await disposeContext(ctx);
   }

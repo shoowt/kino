@@ -1,7 +1,7 @@
 import type { MediaTrack, PlaybackStatus, PlayerCommand, PlayerState, PlayRequest, TorrentStats } from '@kino/shared';
-import readline from 'node:readline';
 import pc from 'picocolors';
 import type { Ctx } from '../context.js';
+import { listenKeys } from '../ui/keyboard.js';
 import { clearScreen, notice, QuitSignal } from '../ui/prompt.js';
 import { activityText, roomLine } from './roomText.js';
 import { columns, fit, formatBytes, formatTime, oneLine } from '../ui/term.js';
@@ -82,7 +82,8 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
   let torrent: TorrentStats | null = null;
   let flash: { text: string; until: number } | null = null;
   let failure: string | null = null;
-  let renderedLines = 0;
+  /** Linhas que já estão na tela, para reescrever só as que mudaram. */
+  let shown: string[] = [];
   let finished = false;
   /** Último conteúdo tocado, para o resumo final (a mídia some do estado ao parar). */
   let lastMedia: { title: string; subtitle: string | null; position: number; duration: number | null } | null = null;
@@ -162,11 +163,17 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
     const render = () => {
       if (finished) return;
       const content = lines();
-      let buffer = '';
-      if (renderedLines > 0) buffer += `\x1b[${renderedLines}A\r`;
-      buffer += content.map((l) => `\x1b[2K${l}`).join('\n') + '\n';
-      out.write(buffer);
-      renderedLines = content.length;
+      const changes = content.map((line, i) => (line === shown[i] ? '' : `\x1b[${i + 1};1H${line}\x1b[K`)).join('');
+      if (!changes) return;
+      out.write(`\x1b[?2026h${changes}\x1b[${content.length + 1};1H\x1b[?2026l`);
+      shown = content;
+    };
+
+    /** Ao mudar o tamanho da janela, o terminal reorganiza as linhas: redesenha do zero. */
+    const onResize = () => {
+      clearScreen();
+      shown = [];
+      render();
     };
 
     const finish = (outcome: PlayerOutcome | Error) => {
@@ -181,8 +188,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       clearInterval(timer);
       for (const off of unsubscribers) off();
       stdin.off('keypress', onKey);
-      if (stdin.isTTY) stdin.setRawMode(false);
-      stdin.pause();
+      out.off('resize', onResize);
       out.write('\x1b[?25h');
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
@@ -298,10 +304,9 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       engine.player.on('exited', () => finish(outcomeAfterStop() === 'next-episode' ? 'next-episode' : 'closed')),
     ];
 
-    readline.emitKeypressEvents(stdin);
-    if (stdin.isTTY) stdin.setRawMode(true);
-    stdin.resume();
+    listenKeys();
     stdin.on('keypress', onKey);
+    out.on('resize', onResize);
     clearScreen();
     out.write('\x1b[?25l');
 
