@@ -15,6 +15,7 @@ import {
 import { TypedEmitter } from '../util/TypedEmitter.js';
 import { createLogger, errorMessage } from '../util/logger.js';
 import { MpvConnectionError, MpvIpc, type MpvEvent, type MpvPropertyChange } from './MpvIpc.js';
+import { compatArgs, isCrash, type CompatMode } from './compat.js';
 import { MPV_INSTALL_HINT, locateMpv } from './locateMpv.js';
 
 const log = createLogger('mpv');
@@ -55,7 +56,11 @@ export interface MpvControllerOptions {
   fullscreen: boolean;
   preferredSubtitleLangs: string[];
   telemetryIntervalMs: number;
+  compat: CompatMode;
 }
+
+/** Gravar o relatório de falha do sistema pode atrasar o fim do processo. */
+const CRASH_EXIT_TIMEOUT_MS = 20_000;
 
 export interface LoadOptions {
   title?: string;
@@ -81,6 +86,8 @@ type MpvControllerEvents = {
   ended: [];
   /** O processo do MPV encerrou (ex.: usuário fechou a janela). */
   exited: [];
+  /** O mpv falhou e está sendo reaberto em modo compatível, no mesmo ponto. */
+  recovering: [];
   /** O arquivo foi aberto; a primeira imagem vem no `restart` seguinte. */
   opened: [];
   /** O mpv começou um seek, pedido pelo KINO ou pela janela do player. */
@@ -132,6 +139,14 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
   /** Seek absoluto pedido enquanto o arquivo ainda abria; aplicado ao fim do carregamento. */
   private pendingSeek: number | null = null;
 
+  /** Conteúdo aberto, para reabrir se o mpv falhar. */
+  private current: { url: string; options: LoadOptions } | null = null;
+  private subtitles: ExternalSubtitle[] = [];
+  /** `load` em andamento: ele mesmo tenta de novo se o mpv falhar. */
+  private opening = false;
+  private exit: Promise<void> = Promise.resolve();
+  private recovery: Promise<void> | null = null;
+
   private emitTimer: NodeJS.Timeout | null = null;
   private lastEmitAt = 0;
   private shuttingDown = false;
@@ -175,6 +190,7 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
   /** Atualiza o contexto "tocando agora" (definido pelo PlaybackService). */
   setMedia(media: NowPlaying | null): void {
     this.media = media;
+    if (!media) this.current = null;
     this.scheduleEmit(true);
   }
 
@@ -185,8 +201,28 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
     this.scheduleEmit(true);
   }
 
-  /** Carrega uma URL e aguarda o MPV abrir o arquivo (`file-loaded`). */
+  /**
+   * Carrega uma URL e aguarda o MPV abrir o arquivo (`file-loaded`).
+   * Se o mpv falhar nesse meio-tempo, tenta mais uma vez em modo compatível.
+   */
   async load(url: string, options: LoadOptions = {}): Promise<void> {
+    const current = { url, options };
+    this.current = current;
+    this.subtitles = [];
+    const wasCompat = this.options.compat.enabled;
+    this.opening = true;
+    try {
+      await this.open(url, options);
+    } catch (err) {
+      await this.waitForExit();
+      if (wasCompat || !this.options.compat.enabled || this.current !== current) throw err;
+      await this.open(url, options);
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  private async open(url: string, options: LoadOptions): Promise<void> {
     const ipc = await this.ensureRunning();
     this.loading = true;
     this.lastError = null;
@@ -227,14 +263,18 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
   }
 
   async addSubtitle(subtitle: ExternalSubtitle): Promise<void> {
-    const ipc = this.requireIpc();
+    this.subtitles.push(subtitle);
+    await this.sendSubtitle(await this.readyIpc(), subtitle);
+  }
+
+  private async sendSubtitle(ipc: MpvIpc, subtitle: ExternalSubtitle): Promise<void> {
     const flag = subtitle.select ? 'select' : 'auto';
     await ipc.command('sub-add', subtitle.url, flag, subtitle.title ?? subtitle.lang ?? 'Legenda', subtitle.lang ?? '');
   }
 
   /** Seleciona a primeira legenda no idioma preferido, se nenhuma estiver ativa. */
   async autoSelectSubtitle(): Promise<void> {
-    const ipc = this.requireIpc();
+    const ipc = await this.readyIpc();
     const tracks = this.tracks('sub');
     if (tracks.some((t) => t.selected)) return;
     for (const lang of this.options.preferredSubtitleLangs) {
@@ -259,6 +299,7 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
         await ipc.command('cycle', 'pause');
         return;
       case 'stop':
+        this.current = null;
         await ipc.command('stop');
         this.media = null;
         this.loading = false;
@@ -371,14 +412,19 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
       '--ytdl=yes',
       '--sub-auto=fuzzy',
       `--slang=${this.options.preferredSubtitleLangs.join(',')}`,
+      ...(this.options.compat.enabled ? compatArgs() : []),
       ...(this.options.fullscreen ? ['--fs'] : []),
       ...this.options.extraArgs,
     ];
 
     const mpvPath = locateMpv(this.options.mpvPath);
-    log.info(`Iniciando mpv (${mpvPath}).`);
+    log.info(`Iniciando mpv (${mpvPath})${this.options.compat.enabled ? ' em modo compatível' : ''}.`);
     const child = spawn(mpvPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false });
     this.process = child;
+    this.exit = new Promise((resolve) => {
+      child.once('exit', () => resolve());
+      child.once('error', () => resolve());
+    });
 
     const spawnFailure = new Promise<never>((_, reject) => {
       child.once('error', (err: NodeJS.ErrnoException) => {
@@ -415,18 +461,75 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
 
   private onProcessExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
     if (this.process !== child) return;
+    const position = toNumber(this.props.get('time-pos')) ?? 0;
+    const paused = this.props.get('pause') === true;
     this.process = null;
     this.ipc?.close();
     this.ipc = null;
     this.cleanupSocketFile();
-    this.media = null;
-    this.loading = false;
     this.props.clear();
+    if (!this.shuttingDown) log.info(`mpv encerrado (código ${code ?? 'n/a'}${signal ? `, sinal ${signal}` : ''}).`);
+    if (!this.shuttingDown && this.current && isCrash(code, signal) && this.options.compat.enable()) {
+      log.warn('O mpv falhou; reabrindo em modo compatível.');
+      this.loading = true;
+      this.emit('recovering');
+      this.scheduleEmit(true);
+      if (!this.opening) {
+        this.recovery = this.recover(this.current, position, paused).finally(() => {
+          this.recovery = null;
+        });
+      }
+      return;
+    }
+    this.media = null;
+    this.current = null;
+    this.loading = false;
     if (!this.shuttingDown) {
-      log.info(`mpv encerrado (código ${code ?? 'n/a'}${signal ? `, sinal ${signal}` : ''}).`);
       this.emit('exited');
       this.scheduleEmit(true);
     }
+  }
+
+  /** Reabre o conteúdo de onde parou, com as legendas externas que já tinham sido adicionadas. */
+  private async recover(current: { url: string; options: LoadOptions }, position: number, paused: boolean): Promise<void> {
+    try {
+      await this.open(current.url, {
+        ...current.options,
+        startTime: position > 0 ? position : current.options.startTime,
+        paused,
+      });
+      if (this.current !== current) {
+        // Pararam ou trocaram de conteúdo enquanto o mpv reabria.
+        if (!this.current) await this.requireIpc().command('stop');
+        return;
+      }
+      for (const subtitle of this.subtitles) await this.sendSubtitle(this.requireIpc(), subtitle).catch(() => undefined);
+    } catch (err) {
+      log.error(`Não foi possível reabrir o mpv: ${errorMessage(err)}`);
+      if (this.current !== current || this.shuttingDown) return;
+      this.media = null;
+      this.current = null;
+      this.emit('exited');
+      this.scheduleEmit(true);
+    }
+  }
+
+  /** Com o IPC fechado, espera o processo terminar para saber se foi uma falha. */
+  private async waitForExit(): Promise<void> {
+    if (this.ipc?.connected || !this.process) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CRASH_EXIT_TIMEOUT_MS);
+    });
+    await Promise.race([this.exit, timeout]);
+    clearTimeout(timer);
+  }
+
+  /** IPC pronto para uso, aguardando uma eventual reabertura do mpv. */
+  private async readyIpc(): Promise<MpvIpc> {
+    await this.waitForExit();
+    if (this.recovery) await this.recovery;
+    return this.requireIpc();
   }
 
   private waitForFileLoaded(ipc: MpvIpc, timeoutMs: number): { promise: Promise<void>; cancel: () => void } {

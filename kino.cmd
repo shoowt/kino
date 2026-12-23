@@ -1,21 +1,21 @@
 @echo off
 setlocal
-where node >nul 2>nul
+rem Abre o KINO. Se o Node.js faltar ou for antigo, baixa uma copia oficial so para o KINO, em .runtime.
+set "CHECK=const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>20||(a===20&&b>=10)?0:1)"
+where npm >nul 2>nul
+if errorlevel 1 goto runtime
+node -e "%CHECK%" >nul 2>nul
 if not errorlevel 1 goto run
 
-echo O KINO precisa do Node.js, que ainda falta neste computador.
-choice /c SN /m "Instalar agora"
-if errorlevel 2 goto manual
-winget install --id OpenJS.NodeJS.LTS -e
-rem O PATH deste terminal só muda ao abrir outro.
-set "PATH=%ProgramFiles%\nodejs;%APPDATA%\npm;%PATH%"
-where node >nul 2>nul
-if not errorlevel 1 goto run
-
-:manual
-echo Instale o Node.js em https://nodejs.org e abra o KINO de novo em outro terminal.
-exit /b 1
+:runtime
+set "PATH=%~dp0.runtime\node;%PATH%"
+if exist "%~dp0.runtime\node\node.exe" goto run
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\get-node.ps1"
+if errorlevel 1 exit /b 1
 
 :run
-node "%~dp0scripts\launch.mjs" %*
-exit /b %errorlevel%
+rem O bloco fica inteiro na memoria: "kino atualizar" pode trocar este arquivo durante a execucao.
+(
+  node "%~dp0scripts\launch.mjs" %*
+  exit /b
+)

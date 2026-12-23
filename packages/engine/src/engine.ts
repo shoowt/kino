@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { AddonAggregator } from './addons/AddonAggregator.js';
 import { AddonClient } from './addons/AddonClient.js';
 import { AddonStore } from './addons/AddonStore.js';
 import { loadConfig, type EngineConfig } from './config.js';
+import { CompatMode } from './mpv/compat.js';
 import { MpvController } from './mpv/MpvController.js';
 import { PlaybackService } from './playback/PlaybackService.js';
 import { RoomGuest } from './room/RoomGuest.js';
@@ -47,6 +49,7 @@ export class KinoEngine {
       fullscreen: this.config.mpvFullscreen,
       preferredSubtitleLangs: this.config.preferredSubtitleLangs,
       telemetryIntervalMs: this.config.telemetryIntervalMs,
+      compat: new CompatMode(path.join(this.config.dataDir, 'mpv-compat.json'), this.config.mpvCompat),
     });
     this.playback = new PlaybackService(this.addons, this.torrents, this.streamServer, this.player);
   }

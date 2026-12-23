@@ -65,6 +65,7 @@ export class LocalPlayer extends TypedEmitter<LocalPlayerEvents> {
         this.state = state;
         this.check();
       }),
+      player.on('recovering', () => this.reset(this.expectedPaused)),
       player.on('opened', () => {
         if (this.opening !== 'file') return;
         this.opening = 'frame';

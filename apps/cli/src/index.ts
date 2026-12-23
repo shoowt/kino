@@ -30,6 +30,7 @@ ${pc.bold('Uso')}
   kino addons                        listar addons      ${pc.dim('(interativo no terminal)')}
   kino addons add <url>              instalar addon (manifest.json ou stremio://)
   kino addons remove <n|url|nome>    remover addon
+  kino atualizar                     baixar a versão mais nova do KINO
 
 ${pc.bold('Opções')}
   -t, --type <filmes|series>   filtrar por tipo

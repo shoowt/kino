@@ -14,25 +14,33 @@ apps/cli          Comando `kino`
 
 ### 1. Baixe e abra
 
-**Windows** (PowerShell, com o [Git](https://git-scm.com) instalado):
+**Windows** (PowerShell):
 
 ```powershell
-git clone https://github.com/shoowt/kino.git
-cd kino
-.\kino
+irm https://raw.githubusercontent.com/shoowt/kino/main/install.ps1 | iex
 ```
 
-**Linux** (com Git, Node.js 20.10 ou mais novo e mpv instalados):
+**Linux** e **macOS**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shoowt/kino/main/install.sh | sh
+```
+
+É só isso. O instalador baixa o KINO na pasta `kino` do seu usuário e prepara o que faltar:
+
+- **Node.js**: se não houver um compatível, baixa uma cópia oficial que só o KINO usa, sem mexer no resto do sistema.
+- **mpv** (o player que abre o vídeo): pergunta antes de instalar, pelo `winget` no Windows, pelo gerenciador de pacotes no Linux (pede sua senha) ou pelo Homebrew no macOS.
+- **Comando `kino`**: funciona em qualquer pasta. Se ele não for encontrado, abra um terminal novo.
+
+Prefere clonar? Dá no mesmo, e a preparação acontece na primeira vez que abrir:
 
 ```bash
 git clone https://github.com/shoowt/kino.git
 cd kino
-./kino.sh
+./kino.sh     # no Windows: .\kino
 ```
 
-Na primeira vez, o KINO baixa as dependências, compila e cria o comando `kino`. No Windows, ele também se oferece para instalar o Node.js e o mpv (o player que abre o vídeo) se faltarem. Se algo falhar, os detalhes ficam em `kino-setup.log`.
-
-Depois disso, abra um terminal novo e digite `kino` em qualquer pasta. Não apague nem mova a pasta baixada: o comando usa os arquivos dela.
+Não apague nem mova a pasta: o comando usa os arquivos dela. Se algo falhar, os detalhes ficam em `kino-setup.log`.
 
 ### 2. Adicione um addon de streams
 
@@ -54,17 +62,13 @@ Escolha **Populares**, **Mais bem avaliados**, **Lançamentos** ou **Buscar**. D
 
 ### Atualizar e desinstalar
 
-Para atualizar, rode na pasta do projeto. Na próxima vez que abrir, o KINO instala e compila o que mudou:
+Para atualizar:
 
 ```bash
-git pull
+kino atualizar
 ```
 
-Para remover o comando `kino`:
-
-```bash
-npm unlink -g kino
-```
+Para desinstalar, apague a pasta do KINO e o atalho do comando: `%LOCALAPPDATA%\Microsoft\WindowsApps\kino.cmd` (Windows) ou `~/.local/bin/kino` (Linux e macOS). Se você instalou uma versão antiga, rode também `npm unlink -g kino`.
 
 Seus addons ficam salvos em `%APPDATA%\Kino` (Windows) ou `~/.config/kino` (Linux). Apague essa pasta se quiser remover tudo.
 
@@ -131,6 +135,7 @@ Bom saber:
 | `KINO_STREAM_PORT` | `47810` | Servidor HTTP local de streaming (outra porta é usada se estiver ocupada) |
 | `KINO_MPV_PATH` | detecção automática | Executável do mpv |
 | `KINO_MPV_ARGS` | — | Argumentos extras do mpv (separados por espaço) |
+| `KINO_MPV_COMPAT` | automático | Vídeo sem placa de vídeo, para máquinas virtuais: `1` liga, `0` desliga. O KINO liga sozinho se o mpv falhar |
 | `KINO_MPV_FULLSCREEN` | `0` | Abrir o mpv em tela cheia |
 | `KINO_SUBTITLE_LANGS` | `por,pob,pt,eng` | Ordem de preferência das legendas |
 | `KINO_TORRENT_IDLE_TIMEOUT_MS` | `300000` | Libera torrents sem uso |
