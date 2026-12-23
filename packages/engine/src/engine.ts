@@ -5,6 +5,8 @@ import { AddonStore } from './addons/AddonStore.js';
 import { loadConfig, type EngineConfig } from './config.js';
 import { MpvController } from './mpv/MpvController.js';
 import { PlaybackService } from './playback/PlaybackService.js';
+import { RoomGuest } from './room/RoomGuest.js';
+import { RoomHost } from './room/RoomHost.js';
 import { StreamServer } from './torrent/StreamServer.js';
 import { TorrentEngine } from './torrent/TorrentEngine.js';
 import { createLogger } from './util/logger.js';
@@ -22,6 +24,9 @@ export class KinoEngine {
   readonly streamServer: StreamServer;
   readonly player: MpvController;
   readonly playback: PlaybackService;
+
+  /** Sala aberta neste processo, como anfitrião ou convidado. */
+  room: RoomHost | RoomGuest | null = null;
 
   private started = false;
 
@@ -56,9 +61,39 @@ export class KinoEngine {
     log.info(`KINO engine ${this.config.appVersion} pronto. Dados em ${this.config.dataDir}`);
   }
 
+  /** Abre uma sala; quem tiver o código assiste junto. */
+  async createRoom(name: string): Promise<RoomHost> {
+    await this.leaveRoom();
+    const room = await RoomHost.create({ player: this.player, playback: this.playback, name, bootstrap: this.config.roomBootstrap });
+    this.trackRoom(room);
+    return room;
+  }
+
+  /** Entra na sala de outra pessoa. */
+  async joinRoom(code: string, name: string): Promise<RoomGuest> {
+    await this.leaveRoom();
+    const room = await RoomGuest.join({ player: this.player, playback: this.playback, code, name, bootstrap: this.config.roomBootstrap });
+    this.trackRoom(room);
+    return room;
+  }
+
+  async leaveRoom(): Promise<void> {
+    const room = this.room;
+    this.room = null;
+    await room?.close();
+  }
+
+  private trackRoom(room: RoomHost | RoomGuest): void {
+    this.room = room;
+    room.on('closed', () => {
+      if (this.room === room) this.room = null;
+    });
+  }
+
   async stop(): Promise<void> {
     if (!this.started) return;
     this.started = false;
+    await this.leaveRoom();
     await this.player.shutdown();
     await this.streamServer.stop();
     await this.torrents.destroyAll();
@@ -72,6 +107,10 @@ export { AddonClient, AddonRequestError } from './addons/AddonClient.js';
 export { MpvController, PlayerError } from './mpv/MpvController.js';
 export { MpvIpc, MpvCommandError, MpvConnectionError } from './mpv/MpvIpc.js';
 export { PlaybackService, PlaybackError } from './playback/PlaybackService.js';
+export { formatRoomCode, normalizeRoomCode } from './room/code.js';
+export { RoomError, type RoomActivity, type RoomEvents, type RoomPerson, type RoomView } from './room/protocol.js';
+export { RoomGuest } from './room/RoomGuest.js';
+export { RoomHost } from './room/RoomHost.js';
 export { StreamServer } from './torrent/StreamServer.js';
 export { TorrentEngine, TorrentError } from './torrent/TorrentEngine.js';
 export { parseRangeHeader } from './torrent/range.js';

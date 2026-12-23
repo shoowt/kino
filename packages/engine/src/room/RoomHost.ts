@@ -1,0 +1,336 @@
+import type { PlayRequest } from '@kino/shared';
+import type { DhtServer, default as HyperDHT, NoiseSocket } from 'hyperdht';
+import type { MpvController } from '../mpv/MpvController.js';
+import type { PlaybackService } from '../playback/PlaybackService.js';
+import { TypedEmitter } from '../util/TypedEmitter.js';
+import { createLogger, errorMessage } from '../util/logger.js';
+import { deriveRoomSecrets, formatRoomCode, generateRoomCode, verifyRoomProof } from './code.js';
+import { LocalPlayer } from './LocalPlayer.js';
+import {
+  cleanName,
+  parseGuestMessage,
+  parsePlayRequest,
+  ROOM_PROTOCOL_VERSION,
+  RoomError,
+  type GuestMessage,
+  type HostMessage,
+  type Readiness,
+  type RoomActivity,
+  type RoomEvents,
+  type RoomView,
+} from './protocol.js';
+import { RoomConnection } from './RoomConnection.js';
+
+const log = createLogger('room');
+
+const MAX_GUESTS = 10;
+const HELLO_TIMEOUT_MS = 10_000;
+const SYNC_INTERVAL_MS = 2_000;
+
+export interface RoomHostOptions {
+  player: MpvController;
+  playback: PlaybackService;
+  name: string;
+  bootstrap: string[] | null;
+}
+
+interface Guest {
+  key: string;
+  name: string;
+  connection: RoomConnection;
+  status: Readiness;
+  /** A sala não espera por ele: chegou no meio ou alguém mandou seguir. */
+  skipped: boolean;
+  lastControl: number;
+}
+
+/**
+ * Lado do anfitrião: escolhe o conteúdo e é a referência de posição e pausa.
+ * Qualquer participante pode pausar, continuar ou pular; o anfitrião aplica e repassa a todos.
+ */
+export class RoomHost extends TypedEmitter<RoomEvents> {
+  readonly role = 'host';
+  private readonly guests = new Map<string, Guest>();
+  private readonly pendingConnections = new Set<RoomConnection>();
+  private readonly local: LocalPlayer;
+  private readonly unsubscribers: Array<() => void>;
+  private readonly timer: NodeJS.Timeout;
+  private readonly name: string;
+
+  private request: PlayRequest | null = null;
+  private mediaId = 0;
+  private wantsPaused = false;
+  private closed = false;
+  private server: DhtServer | null = null;
+
+  private constructor(
+    private readonly options: RoomHostOptions,
+    private readonly rawCode: string,
+    private readonly authKey: Buffer,
+    private readonly dht: HyperDHT,
+  ) {
+    super();
+    this.name = cleanName(options.name);
+    this.local = new LocalPlayer(options.player);
+    this.wantsPaused = this.local.paused;
+    this.request = options.playback.current;
+    this.unsubscribers = [
+      options.playback.on('request', (request) => this.onRequest(request)),
+      this.local.on('userPause', (paused) => this.setPausedBy(this.name, paused)),
+      this.local.on('userSeek', (position) => {
+        this.activity({ kind: 'seek', name: this.name, position });
+        this.syncAll(position);
+      }),
+      this.local.on('readiness', () => this.evaluate(true)),
+    ];
+    this.timer = setInterval(() => this.syncAll(), SYNC_INTERVAL_MS);
+  }
+
+  static async create(options: RoomHostOptions): Promise<RoomHost> {
+    const code = generateRoomCode();
+    const { seed, authKey } = await deriveRoomSecrets(code);
+    // Carregado sob demanda: só as salas usam a rede.
+    const { default: DHT } = await import('hyperdht');
+    const dht = new DHT(options.bootstrap ? { bootstrap: options.bootstrap } : {});
+    const room = new RoomHost(options, code, authKey, dht);
+    try {
+      room.server = dht.createServer((socket) => room.onConnection(socket));
+      await room.server.listen(DHT.keyPair(seed));
+    } catch (err) {
+      await room.close();
+      throw new RoomError(`Não foi possível abrir a sala. Verifique a internet. (${errorMessage(err)})`);
+    }
+    log.info('Sala aberta.');
+    return room;
+  }
+
+  get code(): string {
+    return formatRoomCode(this.rawCode);
+  }
+
+  get view(): RoomView {
+    return {
+      code: this.code,
+      role: 'host',
+      people: [
+        { name: this.name, isHost: true, status: this.local.readiness },
+        ...[...this.guests.values()].map((g) => ({ name: g.name, isHost: false, status: g.status })),
+      ],
+      waitingFor: this.waiting().map((g) => g.name),
+      connected: true,
+    };
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.timer);
+    for (const off of this.unsubscribers) off();
+    this.local.dispose();
+    this.options.playback.startPaused = false;
+    // Se a sala estava segurando o vídeo para esperar alguém, solta.
+    if (this.request && !this.wantsPaused && this.options.player.isRunning) {
+      await this.options.player.execute({ type: 'play' }).catch(() => undefined);
+    }
+    for (const guest of this.guests.values()) {
+      this.send(guest, { t: 'bye' });
+      guest.connection.end();
+    }
+    for (const connection of this.pendingConnections) connection.destroy();
+    if (this.guests.size > 0) await new Promise((r) => setTimeout(r, 300));
+    this.guests.clear();
+    await destroyDht(this.dht);
+    this.emit('closed', null);
+    log.info('Sala fechada.');
+  }
+
+  private onConnection(socket: NoiseSocket): void {
+    const connection = new RoomConnection(socket);
+    if (this.closed || this.pendingConnections.size >= MAX_GUESTS * 2) {
+      connection.destroy();
+      return;
+    }
+    this.pendingConnections.add(connection);
+    const helloTimer = setTimeout(() => connection.destroy(), HELLO_TIMEOUT_MS);
+    let guest: Guest | null = null;
+
+    connection.on('message', (raw) => {
+      const message = parseGuestMessage(raw);
+      if (guest) {
+        if (message) this.onGuestMessage(guest, message);
+        return;
+      }
+      if (message?.t !== 'hello' || !verifyRoomProof(this.authKey, socket.handshakeHash, message.proof)) {
+        connection.destroy();
+        return;
+      }
+      clearTimeout(helloTimer);
+      this.pendingConnections.delete(connection);
+      const key = socket.remotePublicKey.toString('hex');
+      const refused = message.version !== ROOM_PROTOCOL_VERSION ? 'version' : this.guests.size >= MAX_GUESTS && !this.guests.has(key) ? 'full' : null;
+      if (refused) {
+        connection.send({ t: 'refused', reason: refused } satisfies HostMessage);
+        connection.end();
+        return;
+      }
+      guest = this.admit(key, message.name, connection);
+    });
+    connection.on('close', () => {
+      clearTimeout(helloTimer);
+      this.pendingConnections.delete(connection);
+      if (!guest || this.guests.get(guest.key) !== guest) return;
+      this.guests.delete(guest.key);
+      this.updateStartPaused();
+      this.activity({ kind: 'leave', name: guest.name, position: null });
+      this.evaluate(true);
+    });
+  }
+
+  private admit(key: string, name: string, connection: RoomConnection): Guest {
+    const previous = this.guests.get(key);
+    const guest: Guest = {
+      key,
+      name: previous?.name ?? this.uniqueName(name),
+      connection,
+      status: this.request ? 'loading' : 'idle',
+      skipped: true,
+      lastControl: 0,
+    };
+    this.guests.set(key, guest);
+    previous?.connection.destroy();
+    this.updateStartPaused();
+    this.send(guest, { t: 'welcome' });
+    this.sendMedia(guest);
+    if (!previous) this.activity({ kind: 'join', name: guest.name, position: null });
+    this.evaluate(true);
+    return guest;
+  }
+
+  private onGuestMessage(guest: Guest, message: GuestMessage): void {
+    if (this.closed || this.guests.get(guest.key) !== guest) return;
+    switch (message.t) {
+      case 'ping':
+        this.send(guest, { t: 'pong', at: message.at });
+        return;
+      case 'status':
+        if (message.media !== this.mediaId || message.status === guest.status) return;
+        guest.status = message.status;
+        if (message.status === 'ready') guest.skipped = false;
+        this.evaluate(true);
+        return;
+      case 'control':
+        guest.lastControl = Math.max(guest.lastControl, message.id);
+        if (message.next) this.playNext(guest.name);
+        if (this.request && message.seek !== undefined && this.local.readiness !== 'loading') {
+          this.local.seek(message.seek);
+          this.activity({ kind: 'seek', name: guest.name, position: message.seek });
+        }
+        if (this.request && message.paused !== undefined) this.setPausedBy(guest.name, message.paused);
+        else this.syncAll();
+        return;
+      case 'hello':
+        return;
+    }
+  }
+
+  private playNext(name: string): void {
+    if (!this.options.playback.hasNext()) return;
+    this.activity({ kind: 'next', name, position: null });
+    this.options.playback.playNext().catch((err: unknown) => log.warn(`Próximo episódio: ${errorMessage(err)}`));
+  }
+
+  private onRequest(request: PlayRequest | null): void {
+    if (!request && !this.request) return;
+    this.request = request;
+    this.mediaId += 1;
+    this.wantsPaused = false;
+    if (request) this.local.reset(this.options.playback.startPaused);
+    for (const guest of this.guests.values()) {
+      guest.status = request ? 'loading' : 'idle';
+      guest.skipped = false;
+      this.sendMedia(guest);
+    }
+    this.emit('media', request);
+    this.evaluate(true);
+  }
+
+  private setPausedBy(name: string, paused: boolean): void {
+    const waiting = this.waiting();
+    // Dar play enquanto a sala espera alguém significa "começar sem ele".
+    if (!paused) for (const guest of waiting) guest.skipped = true;
+    if (this.wantsPaused !== paused || waiting.length > 0) {
+      this.activity({ kind: paused ? 'pause' : 'play', name, position: this.local.position });
+    }
+    this.wantsPaused = paused;
+    this.evaluate(true);
+  }
+
+  private waiting(): Guest[] {
+    if (!this.request) return [];
+    return [...this.guests.values()].filter((g) => !g.skipped && (g.status === 'loading' || g.status === 'buffering'));
+  }
+
+  /** Decide se o vídeo roda e avisa os participantes. */
+  private evaluate(notify = false): void {
+    if (this.closed) return;
+    if (this.request && this.local.readiness !== 'loading' && !this.local.ended) {
+      this.local.setPaused(this.wantsPaused || this.waiting().length > 0);
+    }
+    this.syncAll();
+    if (!notify) return;
+    const { people, waitingFor } = this.view;
+    this.broadcast({ t: 'people', people, waitingFor });
+    this.emit('change', this.view);
+  }
+
+  private syncAll(position?: number): void {
+    if (!this.request || this.closed) return;
+    const ready = this.local.readiness === 'ready';
+    const paused = this.wantsPaused || !ready || this.waiting().length > 0;
+    const current = position ?? (this.local.readiness === 'loading' ? (this.request.startTime ?? 0) : this.local.position);
+    for (const guest of this.guests.values()) {
+      this.send(guest, { t: 'sync', media: this.mediaId, paused, position: current, speed: this.local.speed, ack: guest.lastControl });
+    }
+  }
+
+  private sendMedia(guest: Guest): void {
+    let request: PlayRequest | null = null;
+    if (this.request) {
+      const loading = this.local.readiness === 'loading';
+      const title = this.request.title ?? (loading ? undefined : this.options.player.getState().media?.title);
+      // O mesmo filtro do recebimento: segue só o que o convidado precisa para abrir a fonte.
+      request = parsePlayRequest({ ...this.request, title, startTime: loading ? this.request.startTime : this.local.position });
+    }
+    this.send(guest, { t: 'media', media: this.mediaId, request });
+  }
+
+  /** Com alguém na sala, os vídeos abrem pausados para todos começarem juntos. */
+  private updateStartPaused(): void {
+    this.options.playback.startPaused = this.guests.size > 0;
+  }
+
+  private uniqueName(name: string): string {
+    const taken = new Set([this.name, ...[...this.guests.values()].map((g) => g.name)]);
+    let candidate = name;
+    for (let n = 2; taken.has(candidate); n++) candidate = `${name} ${n}`;
+    return candidate;
+  }
+
+  private activity(activity: RoomActivity): void {
+    this.broadcast({ t: 'activity', activity });
+    this.emit('activity', activity);
+  }
+
+  private broadcast(message: HostMessage): void {
+    for (const guest of this.guests.values()) this.send(guest, message);
+  }
+
+  private send(guest: Guest, message: HostMessage): void {
+    guest.connection.send(message);
+  }
+}
+
+/** Encerra a rede sem deixar o app preso caso um nó não responda. */
+export async function destroyDht(dht: HyperDHT): Promise<void> {
+  await Promise.race([dht.destroy().catch(() => undefined), new Promise((r) => setTimeout(r, 1_500))]);
+}

@@ -26,6 +26,8 @@ export interface EngineConfig {
   preferredSubtitleLangs: string[];
   /** Intervalo mínimo entre emissões de telemetria do player (ms). */
   telemetryIntervalMs: number;
+  /** Nós iniciais da rede das salas (`host:porta`); `null` usa a rede pública. */
+  roomBootstrap: string[] | null;
 }
 
 function defaultDataDir(): string {
@@ -71,6 +73,7 @@ export function loadConfig(overrides: Partial<EngineConfig> = {}): EngineConfig 
     torrentMaxConnections: intFromEnv('KINO_TORRENT_MAX_CONNECTIONS', 55),
     preferredSubtitleLangs: listFromEnv('KINO_SUBTITLE_LANGS', ['por', 'pob', 'pt', 'eng']),
     telemetryIntervalMs: intFromEnv('KINO_TELEMETRY_INTERVAL_MS', 250),
+    roomBootstrap: process.env.KINO_ROOM_BOOTSTRAP ? listFromEnv('KINO_ROOM_BOOTSTRAP', []) : null,
   };
   return { ...base, ...overrides };
 }

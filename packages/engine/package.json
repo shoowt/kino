@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@kino/shared": "0.1.0",
+    "hyperdht": "^6.37.0",
     "torrent-stream": "^1.2.1"
   }
 }
