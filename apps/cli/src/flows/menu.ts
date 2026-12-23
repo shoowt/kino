@@ -2,10 +2,11 @@ import pc from 'picocolors';
 import { manageAddons } from '../commands/addons.js';
 import { catalogs, search, showList } from '../commands/browse.js';
 import type { Ctx } from '../context.js';
+import { roomMenu } from './room.js';
 import { ask, BACK, choose, notice, Separator } from '../ui/prompt.js';
 import { errorLine } from '../ui/term.js';
 
-type MenuAction = 'search' | 'popular' | 'rated' | 'new' | 'catalogs' | 'addons' | 'quit';
+type MenuAction = 'search' | 'popular' | 'rated' | 'new' | 'catalogs' | 'room' | 'addons' | 'quit';
 
 /** Menu principal (`kino` sem argumentos). */
 export async function mainMenu(ctx: Ctx): Promise<void> {
@@ -20,6 +21,7 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
         { value: 'rated', name: 'Mais bem avaliados' },
         { value: 'new', name: 'Lançamentos' },
         { value: 'catalogs', name: 'Outros catálogos' },
+        { value: 'room', name: ctx.engine.room ? 'Sala aberta' : 'Assistir junto' },
         new Separator(' '),
         { value: 'addons', name: 'Addons' },
         { value: 'quit', name: pc.dim('Sair') },
@@ -43,6 +45,9 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
           break;
         case 'catalogs':
           await catalogs(ctx, undefined, { limit: 100 });
+          break;
+        case 'room':
+          await roomMenu(ctx);
           break;
         case 'addons':
           await manageAddons(ctx);

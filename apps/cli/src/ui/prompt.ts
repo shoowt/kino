@@ -44,8 +44,20 @@ export function usedScreens(): boolean {
   return screensShown;
 }
 
+/** Linha fixa abaixo da marca em todas as telas (ex.: sala aberta). */
+let statusLine: () => string | null = () => null;
+
+export function setStatusLine(provider: () => string | null): void {
+  statusLine = provider;
+}
+
 export function notice(line: string): void {
   pendingNotices.push(line);
+}
+
+/** Mostra os avisos que nenhuma tela chegou a exibir (ao encerrar o app). */
+export function flushNotices(): void {
+  for (const line of pendingNotices.splice(0)) console.log(line);
 }
 
 export function clearScreen(): void {
@@ -57,7 +69,8 @@ export function clearScreen(): void {
 function beginScreen(header: string[] = []): number {
   screensShown = true;
   clearScreen();
-  const lines = [pc.bold('K I N O'), '', ...header];
+  const status = statusLine();
+  const lines = [pc.bold('K I N O'), ...(status ? [status] : []), '', ...header];
   if (header.length > 0) lines.push('');
   if (pendingNotices.length > 0) lines.push(...pendingNotices.splice(0), '');
   process.stdout.write(`${lines.join('\n')}\n`);
@@ -106,6 +119,60 @@ export function choose<T>(
       { signal, clearPromptOnDone: true },
     ),
   );
+}
+
+/**
+ * Tela que se redesenha sozinha até uma tecla de `keys` (ou Esc) ser pressionada ou `signal` abortar.
+ * Retorna a tecla, `BACK` para Esc ou `null` se foi interrompida por `signal`.
+ */
+export function liveScreen<K extends string>(
+  render: () => string[],
+  keys: readonly K[],
+  signal?: AbortSignal,
+): Promise<K | Back | null> {
+  const { stdin, stdout } = process;
+  return new Promise((resolve, reject) => {
+    let previous = '';
+    const notices = pendingNotices.splice(0);
+    if (notices.length > 0) notices.push('');
+    const draw = () => {
+      const content = [pc.bold('K I N O'), '', ...notices, ...render()].join('\n');
+      if (content === previous) return;
+      previous = content;
+      clearScreen();
+      stdout.write(`${content}\n`);
+    };
+    const finish = (result: K | Back | null | Error) => {
+      clearInterval(timer);
+      stdin.off('keypress', onKey);
+      signal?.removeEventListener('abort', onAbort);
+      if (stdin.isTTY) stdin.setRawMode(false);
+      stdin.pause();
+      stdout.write('\x1b[?25h');
+      if (result instanceof Error) reject(result);
+      else resolve(result);
+    };
+    const onAbort = () => finish(null);
+    const onKey = (str: string | undefined, key: { name?: string; ctrl?: boolean } | undefined) => {
+      if (key?.ctrl && key.name === 'c') finish(new QuitSignal());
+      else if (key?.name === 'escape') finish(BACK);
+      else {
+        const match = keys.find((k) => k === (key?.name ?? str));
+        if (match) finish(match);
+      }
+    };
+
+    screensShown = true;
+    readline.emitKeypressEvents(stdin);
+    if (stdin.isTTY) stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on('keypress', onKey);
+    stdout.write('\x1b[?25l');
+    const timer = setInterval(draw, 200);
+    draw();
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort);
+  });
 }
 
 export function ask(

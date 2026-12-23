@@ -6,7 +6,8 @@ import { catalogs, info, play, search, showGenres, showList } from './commands/b
 import { CliError, createContext, disposeContext, type Ctx } from './context.js';
 import { parseType, type ListName } from './flows/catalogs.js';
 import { mainMenu } from './flows/menu.js';
-import { clearScreen, usedScreens } from './ui/prompt.js';
+import { hostRoom, joinRoom, roomMenu } from './flows/room.js';
+import { clearScreen, flushNotices, usedScreens } from './ui/prompt.js';
 import { errorLine, isInteractive } from './ui/term.js';
 
 const HELP = `${pc.bold('KINO')} — filmes e séries no terminal com addons do Stremio
@@ -22,6 +23,9 @@ ${pc.bold('Uso')}
   kino generos  [filmes|series]      gêneros disponíveis para -g
   kino catalogos                     catálogos de todos os addons
   kino catalogo <n>                  abrir um catálogo da lista
+  kino sala                          assistir junto    ${pc.dim('(criar uma sala ou entrar em uma)')}
+  kino sala criar                    criar uma sala e receber o código
+  kino sala entrar <código>          entrar na sala de alguém ${pc.dim('(alias: kino entrar <código>)')}
   kino addons                        listar addons      ${pc.dim('(interativo no terminal)')}
   kino addons add <url>              instalar addon (manifest.json ou stremio://)
   kino addons remove <n|url|nome>    remover addon
@@ -32,6 +36,7 @@ ${pc.bold('Opções')}
   -y, --year <ano>             ano para "new" (padrão: o mais recente)
   -s, --season <n>             temporada (play)
   -e, --episode <n>            episódio (play)
+      --name <nome>            seu nome na sala (padrão: o usuário do computador)
   -n, --limit <n>              máximo de resultados (padrão 20 em listas impressas)
   -l, --list                   só imprimir a lista, sem menu interativo
       --json                   saída em JSON
@@ -65,6 +70,7 @@ function parseCli() {
       season: { type: 'string', short: 's' },
       episode: { type: 'string', short: 'e' },
       limit: { type: 'string', short: 'n' },
+      name: { type: 'string' },
       list: { type: 'boolean', short: 'l', default: false },
       json: { type: 'boolean', default: false },
       verbose: { type: 'boolean', short: 'v', default: false },
@@ -141,6 +147,21 @@ async function run(ctx: Ctx, command: string | undefined, args: string[], values
       if (!args[0]) throw new CliError('Informe o número do catálogo: kino catalogo <n>');
       await catalogs(ctx, args[0], { genre: values.genre, limit });
       return;
+    case 'sala':
+    case 'room':
+    case 'entrar':
+    case 'join': {
+      if (!isInteractive) throw new CliError('As salas precisam de um terminal interativo.');
+      const isJoin = command === 'entrar' || command === 'join';
+      const [sub, ...rest] = isJoin ? ['entrar', ...args] : args;
+      if (sub === undefined) await roomMenu(ctx, values.name);
+      else if (sub === 'criar' || sub === 'create') {
+        await hostRoom(ctx, values.name);
+        if (ctx.engine.room) await mainMenu(ctx);
+      } else if (sub === 'entrar' || sub === 'join') await joinRoom(ctx, rest.join('') || undefined, values.name);
+      else throw new CliError(`Subcomando desconhecido: sala ${sub}`);
+      return;
+    }
     case 'addons':
     case 'addon': {
       const [sub, ...rest] = args;
@@ -188,7 +209,10 @@ async function main(): Promise<number> {
     const [command, ...args] = positionals;
     await run(ctx, command?.toLowerCase(), args, values);
     // Ao sair dos menus, devolve o terminal limpo.
-    if (usedScreens()) clearScreen();
+    if (usedScreens()) {
+      clearScreen();
+      flushNotices();
+    }
   } catch (err) {
     const error = err as Error;
     if (usedScreens()) clearScreen();

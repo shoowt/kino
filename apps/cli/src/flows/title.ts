@@ -219,6 +219,7 @@ export async function chooseStream(
       type: meta.type,
       metaId: meta.id,
       videoId,
+      title: meta.name,
       addonId: addonOf.get(picked),
     });
     if (outcome === 'next-episode') return;

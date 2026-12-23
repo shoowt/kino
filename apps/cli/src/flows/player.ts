@@ -3,9 +3,10 @@ import readline from 'node:readline';
 import pc from 'picocolors';
 import type { Ctx } from '../context.js';
 import { clearScreen, notice, QuitSignal } from '../ui/prompt.js';
+import { activityText, roomLine } from './roomText.js';
 import { columns, fit, formatBytes, formatTime, oneLine } from '../ui/term.js';
 
-export type PlayerOutcome = 'stopped' | 'closed' | 'failed' | 'next-episode';
+export type PlayerOutcome = 'stopped' | 'closed' | 'failed' | 'next-episode' | 'room-changed';
 
 const PHASE_LABEL: Record<PlaybackStatus['phase'], string> = {
   resolving: 'Preparando…',
@@ -61,12 +62,18 @@ function progressBar(position: number, duration: number | null, width: number): 
 
 const HELP = 'espaço pausar · ←/→ 10s · j/l 1min · ↑/↓ volume · m mudo · a áudio · s legenda · f tela cheia · n próximo · q sair';
 
+const GUEST_HELP = `q sair da sala · ${HELP.replace(' · q sair', '')}`;
+const HOST_HELP = `q parar para todos · ${HELP.replace(' · q sair', '')}`;
+
 /**
  * Painel de reprodução no terminal. Inicia o stream, desenha a telemetria do mpv
  * e traduz teclas em comandos. Termina com `q`/Esc, ao fechar a janela do mpv ou em caso de falha.
+ * Para convidados de uma sala, quem abre o stream é a própria sala: o painel só acompanha.
  */
 export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome> {
   const { engine } = ctx;
+  const room = engine.room;
+  const isGuest = room?.role === 'guest';
   const stdin = process.stdin;
   const out = process.stdout;
 
@@ -142,9 +149,9 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         `${progressBar(state.position, state.duration, barWidth)}  ${timeText}`,
         `${statusText}${pc.dim(` · ${fit(info, Math.max(0, width - 22))}`)}`,
         pc.dim(fit(network.join(' · '), width)),
-        '',
+        room && engine.room === room ? roomLine(room.view, width) : '',
         flash && flash.until > Date.now() ? fit(flash.text, width) : '',
-        pc.dim(fit(failure ? 'pressione qualquer tecla para voltar' : HELP, width)),
+        pc.dim(fit(failure ? 'pressione qualquer tecla para voltar' : isGuest ? GUEST_HELP : room && room.view.people.length > 1 ? HOST_HELP : HELP, width)),
       ];
       if (media?.hasNextVideo && state.status === 'ended' && !failure) {
         result[7] = pc.cyan('Fim do episódio · n próximo episódio · q sair');
@@ -234,6 +241,11 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
           send({ type: 'setFullscreen', fullscreen: !state.fullscreen });
           return;
         case 'n':
+          if (room?.role === 'guest') {
+            room.next();
+            notify('Próximo episódio pedido à sala…');
+            return;
+          }
           if (!engine.playback.hasNext()) {
             notify('Não há próximo episódio');
             return;
@@ -265,6 +277,24 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       engine.torrents.on('stats', (stats) => {
         torrent = stats;
       }),
+      ...(room
+        ? [
+            room.on('activity', (activity) => notify(activityText(activity))),
+            room.on('change', () => render()),
+          ]
+        : []),
+      ...(room && isGuest
+        ? [
+            room.on('media', (media) => {
+              if (!media) finish('room-changed');
+              else {
+                failure = null;
+                torrent = null;
+              }
+            }),
+            room.on('closed', () => finish('room-changed')),
+          ]
+        : []),
       engine.player.on('exited', () => finish(outcomeAfterStop() === 'next-episode' ? 'next-episode' : 'closed')),
     ];
 
@@ -278,6 +308,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
     const timer = setInterval(render, 250);
     render();
 
+    if (isGuest) return;
     engine.playback.play(request).catch((err: unknown) => {
       failure = (err as Error).message;
       render();
