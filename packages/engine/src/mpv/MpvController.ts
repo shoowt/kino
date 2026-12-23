@@ -64,6 +64,8 @@ export interface LoadOptions {
   headers?: Record<string, string>;
   /** Tempo máximo até o MPV abrir o arquivo (ms). Torrents podem demorar. */
   timeoutMs?: number;
+  /** Abre o arquivo pausado (a sala espera todos carregarem). */
+  paused?: boolean;
 }
 
 export interface ExternalSubtitle {
@@ -79,6 +81,12 @@ type MpvControllerEvents = {
   ended: [];
   /** O processo do MPV encerrou (ex.: usuário fechou a janela). */
   exited: [];
+  /** O arquivo foi aberto; a primeira imagem vem no `restart` seguinte. */
+  opened: [];
+  /** O mpv começou um seek, pedido pelo KINO ou pela janela do player. */
+  seek: [];
+  /** A reprodução recomeçou após abrir o arquivo ou terminar um seek. */
+  restart: [];
 };
 
 interface RawTrack {
@@ -141,6 +149,7 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
     return {
       ...INITIAL_PLAYER_STATE,
       status: this.status(),
+      paused: this.props.get('pause') === true,
       position: toNumber(this.props.get('time-pos')) ?? 0,
       duration: toNumber(this.props.get('duration')),
       volume: toNumber(this.props.get('volume')) ?? INITIAL_PLAYER_STATE.volume,
@@ -194,7 +203,7 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
     await ipc.setProperty('force-media-title', options.title ?? '');
     await ipc.setProperty('http-header-fields', headerFields);
     if (userAgent) await ipc.setProperty('user-agent', userAgent);
-    await ipc.setProperty('pause', false);
+    await ipc.setProperty('pause', options.paused === true);
 
     const loaded = this.waitForFileLoaded(ipc, options.timeoutMs ?? 120_000);
     try {
@@ -298,6 +307,11 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
         await ipc.setProperty('fullscreen', command.fullscreen);
         return;
     }
+  }
+
+  /** Lê a posição direto do mpv, sem depender do último valor observado. */
+  async currentPosition(): Promise<number | null> {
+    return toNumber(await this.requireIpc().getProperty('time-pos').catch(() => null));
   }
 
   get isRunning(): boolean {
@@ -453,6 +467,12 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
     if (event.event === 'end-file' && event.reason === 'error') {
       this.lastError = typeof event.file_error === 'string' ? event.file_error : 'Erro de reprodução.';
       this.scheduleEmit(true);
+    } else if (event.event === 'file-loaded') {
+      this.emit('opened');
+    } else if (event.event === 'seek') {
+      this.emit('seek');
+    } else if (event.event === 'playback-restart') {
+      this.emit('restart');
     } else if (event.event === 'shutdown') {
       log.info('mpv solicitou encerramento.');
     }

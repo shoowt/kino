@@ -46,6 +46,8 @@ export interface NowPlaying {
 
 export interface PlayerState {
   status: PlayerStatus;
+  /** Valor bruto de `pause` no mpv (também é `true` durante o buffer se o usuário pausou). */
+  paused: boolean;
   /** Segundos. */
   position: number;
   /** Segundos; `null` enquanto desconhecido (live ou carregando). */
@@ -70,6 +72,7 @@ export interface PlayerState {
 
 export const INITIAL_PLAYER_STATE: PlayerState = {
   status: 'idle',
+  paused: false,
   position: 0,
   duration: null,
   volume: 100,
@@ -111,6 +114,8 @@ export interface PlayRequest {
   metaId: string;
   /** Para filmes, igual a `metaId`; para séries, o id do episódio (ex.: `tt0903747:1:1`). */
   videoId: string;
+  /** Título a exibir quando nenhum addon local conhece `metaId` (ex.: convidado de uma sala). */
+  title?: string;
   /** Id do addon que forneceu o stream (para escolher o mesmo no próximo episódio). */
   addonId?: string;
   /** Posição inicial em segundos (retomar). */

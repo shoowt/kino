@@ -28,6 +28,8 @@ export class PlaybackError extends Error {
 
 type PlaybackEvents = {
   status: [PlaybackStatus];
+  /** Conteúdo pedido; `null` quando a reprodução para, falha ou o mpv é fechado. */
+  request: [PlayRequest | null];
 };
 
 interface ResolvedSource {
@@ -64,6 +66,8 @@ function formatEpisodeLabel(video: MetaVideo | undefined): string | null {
 export class PlaybackService extends TypedEmitter<PlaybackEvents> {
   private context: PlaybackContext | null = null;
   private nextToken = 1;
+  /** Abre os próximos conteúdos pausados (usado pela sala para todos começarem juntos). */
+  startPaused = false;
 
   constructor(
     private readonly addons: AddonAggregator,
@@ -74,6 +78,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     super();
     this.player.on('exited', () => {
       this.context = null;
+      this.emit('request', null);
     });
   }
 
@@ -90,6 +95,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     try {
       this.status('resolving', videoId, null);
       this.player.setPreparing(true);
+      this.emit('request', request);
 
       const metaPromise = this.addons.getMeta(request.type, request.metaId).catch(() => null);
       const source = await this.resolveSource(request.stream, videoId, token);
@@ -104,6 +110,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
         title: this.buildTitle(request, meta),
         startTime: request.startTime,
         headers: source.headers,
+        paused: this.startPaused,
         timeoutMs: source.kind === 'torrent' ? 180_000 : 60_000,
       });
       if (!this.isCurrent(token)) return;
@@ -118,6 +125,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       if (!this.player.isRunning) this.player.setMedia(null);
       this.player.setPreparing(false, this.player.isRunning ? message : null);
       this.status('failed', videoId, message);
+      this.emit('request', null);
       throw err instanceof PlaybackError ? err : new PlaybackError(message);
     }
   }
@@ -154,6 +162,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       type: ctx.request.type,
       metaId: ctx.request.metaId,
       videoId: next.id,
+      title: meta.name,
       addonId: picked.addonId,
       fetchSubtitles: ctx.request.fetchSubtitles,
     });
@@ -162,6 +171,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
 
   async stop(): Promise<void> {
     this.context = null;
+    this.emit('request', null);
     if (this.player.isRunning) await this.player.execute({ type: 'stop' });
     else this.player.setMedia(null);
   }
@@ -281,7 +291,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       type: request.type,
       metaId: request.metaId,
       videoId: request.videoId,
-      title: meta?.name ?? request.stream.title ?? request.stream.name ?? request.videoId,
+      title: meta?.name ?? request.title ?? request.stream.title ?? request.stream.name ?? request.videoId,
       subtitle: formatEpisodeLabel(video),
       poster: meta?.poster ?? null,
       background: meta?.background ?? null,
@@ -295,7 +305,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
 
   private buildTitle(request: PlayRequest, meta: MetaDetail | null): string {
     const video = meta?.videos?.find((v) => v.id === request.videoId);
-    const base = meta?.name ?? request.stream.title ?? request.videoId;
+    const base = meta?.name ?? request.title ?? request.stream.title ?? request.videoId;
     const episode = formatEpisodeLabel(video);
     return episode ? `${base} — ${episode}` : base;
   }
