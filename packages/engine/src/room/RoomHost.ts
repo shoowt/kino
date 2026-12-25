@@ -2,7 +2,7 @@ import type { PlayRequest } from '@kino/shared';
 import type { DhtServer, default as HyperDHT, NoiseSocket } from 'hyperdht';
 import { isLocalLink, LinkError, parseLink, type LinkResolver } from '../links/LinkResolver.js';
 import { MAX_QUEUE } from '../links/PlayQueue.js';
-import type { MpvController } from '../mpv/MpvController.js';
+import type { Player } from '../player/Player.js';
 import type { PlaybackService } from '../playback/PlaybackService.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
 import { createLogger, errorMessage } from '../util/logger.js';
@@ -32,7 +32,7 @@ const SYNC_INTERVAL_MS = 2_000;
 const MAX_PENDING_LINKS = 3;
 
 export interface RoomHostOptions {
-  player: MpvController;
+  player: Player;
   playback: PlaybackService;
   links: LinkResolver;
   name: string;

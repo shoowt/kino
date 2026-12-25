@@ -137,12 +137,22 @@ Além de filmes e séries, dá para ver vídeos de sites, sozinho ou com a sala:
 - **Durante um vídeo**, é igual: o link entra na fila e toca quando o atual acabar. `n` pula para o próximo.
 - **Sozinho**, use **Abrir link** no menu ou `kino play <link>`.
 
-Bom saber:
+### YouTube
 
-- O vídeo não é baixado antes: cada pessoa assiste direto do site, com a própria internet, em até 1080p.
-- Na primeira vez, o KINO baixa o [yt-dlp](https://github.com/yt-dlp/yt-dlp), que entende os sites, e o mantém atualizado.
+Vídeos do YouTube abrem no player oficial, em uma aba do seu navegador. O terminal e a sala continuam no controle: play, pausa e pulos valem para todos, também pelos botões do próprio player.
+
+- Na primeira vez, clique em **Começar** na aba (os navegadores só liberam o som depois de um clique). Deixe a aba aberta: os próximos vídeos tocam nela sozinhos.
+- Tela cheia, legenda e qualidade ficam nos botões do player.
+- Anúncios podem aparecer. A sala espera quem estiver vendo um.
+- Alguns vídeos não podem ser vistos fora do site do YouTube, e o KINO avisa ao colar o link.
+- Se a aba não abrir, copie o endereço que aparece no terminal. `KINO_BROWSER` escolhe outro navegador (caminho do programa), e `KINO_BROWSER=0` não abre nenhum sozinho.
+
+### Bom saber
+
+- O vídeo não é baixado antes: cada pessoa assiste direto do site, com a própria internet.
+- Outros sites tocam no mpv, em até 1080p. Na primeira vez, o KINO baixa o [yt-dlp](https://github.com/yt-dlp/yt-dlp), que entende esses sites, e o mantém atualizado.
 - Um link de playlist põe até 50 vídeos na fila. Links diretos de arquivos (`.mp4`, `.m3u8`) também funcionam.
-- Alguns sites bloqueiam: o YouTube pode pedir para confirmar que você não é um robô, e vídeos privados ou que exigem login não abrem.
+- Vídeos privados ou que exigem login não abrem.
 - Links da sua rede de casa não podem ir para a sala.
 
 ## Amigos
@@ -169,6 +179,7 @@ Bom saber:
 | `KINO_TORRENT_CACHE_DIR` | `<tmp>/kino-torrents` | Cache temporário dos torrents |
 | `KINO_STREAM_PORT` | `47810` | Servidor HTTP local de streaming (outra porta é usada se estiver ocupada) |
 | `KINO_MPV_PATH` | detecção automática | Executável do mpv |
+| `KINO_BROWSER` | navegador padrão | Programa que abre os vídeos do YouTube; `0` não abre sozinho |
 | `KINO_MPV_ARGS` | — | Argumentos extras do mpv (separados por espaço) |
 | `KINO_MPV_COMPAT` | automático | Vídeo sem placa de vídeo, para máquinas virtuais: `1` liga, `0` desliga. O KINO liga sozinho se o mpv falhar |
 | `KINO_MPV_FULLSCREEN` | `0` | Abrir o mpv em tela cheia |

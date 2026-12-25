@@ -142,10 +142,11 @@ export interface TorrentStats {
   ready: boolean;
 }
 
-export type PlaybackPhase = 'resolving' | 'connecting-peers' | 'installing-links' | 'fetching-subtitles' | 'starting' | 'started' | 'failed';
+export type PlaybackPhase = 'resolving' | 'connecting-peers' | 'installing-links' | 'opening-browser' | 'fetching-subtitles' | 'starting' | 'started' | 'failed';
 
 export interface PlaybackStatus {
   phase: PlaybackPhase;
   videoId: string;
+  /** Motivo em `failed`; endereço da aba em `opening-browser`. */
   message: string | null;
 }

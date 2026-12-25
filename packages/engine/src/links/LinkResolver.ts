@@ -6,6 +6,7 @@ import path from 'node:path';
 import { cleanText } from '../room/protocol.js';
 import { createLogger, errorMessage } from '../util/logger.js';
 import type { LinkInfo } from './PlayQueue.js';
+import { youtubeId } from './youtube.js';
 
 const log = createLogger('links');
 
@@ -122,6 +123,16 @@ export class LinkResolver {
     return fs.existsSync(this.program);
   }
 
+  /** Este link vai precisar baixar o yt-dlp antes. */
+  needsDownload(input: string): boolean {
+    try {
+      const url = parseLink(input);
+      return !this.installed && !youtubeId(url) && needsExtractor(url.href);
+    } catch {
+      return false;
+    }
+  }
+
   /** O YouTube exige rodar JavaScript: usa o mesmo Node do KINO. */
   get runtime(): string {
     return `node:${process.execPath}`;
@@ -137,6 +148,8 @@ export class LinkResolver {
 
   /** Descobre título e duração. Uma playlist vira vários vídeos. */
   async resolve(url: URL): Promise<LinkInfo[]> {
+    const video = youtubeId(url);
+    if (video) return [{ url: url.href, title: await youtubeTitle(video), duration: null }];
     if (!needsExtractor(url.href)) {
       const file = url.pathname.split('/').pop() ?? '';
       let name = file;
@@ -225,6 +238,24 @@ export class LinkResolver {
       return null;
     }
   }
+}
+
+/** Título pelo serviço público de incorporação do YouTube, que também diz se o vídeo pode tocar fora do site. */
+async function youtubeTitle(video: string): Promise<string> {
+  const target = encodeURIComponent(`https://www.youtube.com/watch?v=${video}`);
+  let status: number;
+  try {
+    const response = await fetch(`https://www.youtube.com/oembed?format=json&url=${target}`, { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+    status = response.status;
+    if (response.ok) return cleanText(((await response.json()) as { title?: unknown }).title, 200) ?? 'YouTube';
+  } catch (err) {
+    log.warn(`Título do YouTube: ${errorMessage(err)}`);
+    throw new LinkError('O YouTube não respondeu. Verifique a internet e tente de novo.');
+  }
+  if (status === 401 || status === 403) throw new LinkError('Esse vídeo é privado ou não pode ser assistido fora do site do YouTube.');
+  if (status === 400 || status === 404) throw new LinkError('Esse vídeo não está disponível.');
+  // Instabilidade do serviço de títulos não impede o vídeo de tocar.
+  return 'Vídeo do YouTube';
 }
 
 function explain(stderr: string): string {

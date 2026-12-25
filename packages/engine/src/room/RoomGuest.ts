@@ -1,7 +1,7 @@
 import type { PlayRequest } from '@kino/shared';
 import type { default as HyperDHT, NoiseSocket } from 'hyperdht';
 import type { QueueItem } from '../links/PlayQueue.js';
-import type { MpvController } from '../mpv/MpvController.js';
+import type { Player } from '../player/Player.js';
 import type { PlaybackService } from '../playback/PlaybackService.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
 import { createLogger, errorMessage } from '../util/logger.js';
@@ -36,7 +36,7 @@ const SPEED_NUDGE = 0.05;
 const SEEK_COOLDOWN_MS = 5_000;
 
 export interface RoomGuestOptions {
-  player: MpvController;
+  player: Player;
   playback: PlaybackService;
   code: string;
   name: string;

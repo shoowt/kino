@@ -1,6 +1,7 @@
 import type { PlayRequest } from '@kino/shared';
 import { randomUUID } from 'node:crypto';
 import { TypedEmitter } from '../util/TypedEmitter.js';
+import { youtubeId, youtubeStart } from './youtube.js';
 
 export const MAX_QUEUE = 100;
 /** Tipo de conteúdo dos links: não tem ficha nem legendas nos addons. */
@@ -60,11 +61,15 @@ export class PlayQueue extends TypedEmitter<PlayQueueEvents> {
 
 export function linkRequest(item: QueueItem): PlayRequest {
   const id = `link:${item.id}`;
+  const url = new URL(item.url);
+  const ytId = youtubeId(url);
   return {
     type: LINK_TYPE,
     metaId: id,
     videoId: id,
     title: item.title,
-    stream: { url: item.url, name: new URL(item.url).hostname.replace(/^www\./, '') },
+    ...(ytId
+      ? { stream: { ytId, name: 'YouTube' }, startTime: youtubeStart(url) }
+      : { stream: { url: item.url, name: url.hostname.replace(/^www\./, '') } }),
   };
 }

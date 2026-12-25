@@ -14,6 +14,7 @@ const PHASE_LABEL: Record<PlaybackStatus['phase'], string> = {
   'connecting-peers': 'Conectando aos peers do torrent…',
   'fetching-subtitles': 'Buscando legendas…',
   'installing-links': 'Baixando o suporte a links (só na primeira vez)…',
+  'opening-browser': 'Abrindo no navegador. Na primeira vez, clique em Começar na aba',
   starting: 'Abrindo no mpv…',
   started: 'Reproduzindo',
   failed: 'Falhou',
@@ -68,8 +69,8 @@ const GUEST_HELP = `q sair da sala · ${HELP.replace(' · q sair', '')}`;
 const HOST_HELP = `q parar para todos · ${HELP.replace(' · q sair', '')}`;
 
 /**
- * Painel de reprodução no terminal. Inicia o stream, desenha a telemetria do mpv
- * e traduz teclas em comandos. Termina com `q`/Esc, ao fechar a janela do mpv ou em caso de falha.
+ * Painel de reprodução no terminal. Inicia o stream, desenha a telemetria do player
+ * e traduz teclas em comandos. Termina com `q`/Esc, ao fechar a janela do vídeo ou em caso de falha.
  * Para convidados de uma sala, quem abre o stream é a própria sala: o painel só acompanha.
  */
 export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome> {
@@ -103,6 +104,10 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
     };
 
     const cycleTrack = (tracks: MediaTrack[], selected: number | null, allowOff: boolean, kind: 'audio' | 'sub') => {
+      if (tracks.length === 0 && state.media?.sourceKind === 'youtube') {
+        notify('No YouTube, use os botões do próprio player');
+        return;
+      }
       if (tracks.length === 0) {
         notify(kind === 'audio' ? 'Sem faixas de áudio' : 'Sem legendas disponíveis');
         return;
@@ -144,9 +149,11 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       const audio = state.audioTracks.find((t) => t.id === state.selectedAudioId);
       const sub = state.subtitleTracks.find((t) => t.id === state.selectedSubtitleId);
       const volume = state.muted ? 'mudo' : `${Math.round(state.volume)}%`;
-      const info = `Volume ${volume} · Áudio ${trackLabel(audio)} · Legenda ${trackLabel(sub)}`;
+      const inBrowser = media?.sourceKind === 'youtube';
+      const info = preparing && phase?.phase === 'opening-browser' ? '' : inBrowser ? `Volume ${volume} · na aba do navegador` : `Volume ${volume} · Áudio ${trackLabel(audio)} · Legenda ${trackLabel(sub)}`;
 
       const network: string[] = [];
+      if (preparing && phase?.phase === 'opening-browser' && phase.message) network.push(`se a aba não abrir: ${phase.message}`);
       if (state.buffering.cacheAheadSeconds !== null) network.push(`buffer ${Math.round(state.buffering.cacheAheadSeconds)}s`);
       if (state.buffering.active && state.buffering.percent !== null) network.push(`carregando ${state.buffering.percent}%`);
       if (torrent && media?.sourceKind === 'torrent') {
@@ -158,7 +165,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         pc.dim(fit(source, width)),
         '',
         `${progressBar(state.position, state.duration, barWidth)}  ${timeText}`,
-        `${statusText}${pc.dim(` · ${fit(info, Math.max(0, width - 22))}`)}`,
+        `${statusText}${info ? pc.dim(` · ${fit(info, Math.max(0, width - 22))}`) : ''}`,
         pc.dim(fit(network.join(' · '), width)),
         room && engine.room === room ? roomLine(room.view, width) : '',
         links.line ?? (flash && flash.until > Date.now() ? fit(flash.text, width) : ''),

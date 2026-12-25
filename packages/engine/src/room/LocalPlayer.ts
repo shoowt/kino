@@ -1,5 +1,5 @@
 import type { PlayerCommand, PlayerState } from '@kino/shared';
-import type { MpvController } from '../mpv/MpvController.js';
+import type { Player } from '../player/Player.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
 import { createLogger, errorMessage } from '../util/logger.js';
 import type { Readiness } from './protocol.js';
@@ -12,7 +12,7 @@ const SETTLE_MS = 400;
 const MISMATCH_MS = 150;
 /** Limite para a primeira imagem aparecer depois de abrir o arquivo. */
 const FIRST_FRAME_TIMEOUT_MS = 10_000;
-/** Buffer mais curto que isso não faz a sala esperar. */
+/** Buffer ou seek mais curto que isso não faz a sala esperar. */
 const BUFFERING_GRACE_MS = 700;
 /** Um seek que o mpv nunca confirmou deixa de valer como posição de referência. */
 const SEEK_TIMEOUT_MS = 20_000;
@@ -55,7 +55,7 @@ export class LocalPlayer extends TypedEmitter<LocalPlayerEvents> {
   private readonly timer: NodeJS.Timeout;
   private readonly unsubscribers: Array<() => void>;
 
-  constructor(private readonly player: MpvController) {
+  constructor(private readonly player: Player) {
     super();
     this.state = player.getState();
     this.expectedPaused = this.state.paused;
@@ -184,7 +184,8 @@ export class LocalPlayer extends TypedEmitter<LocalPlayerEvents> {
     if (this.seekTarget !== null && now - this.lastCommandAt > SEEK_TIMEOUT_MS) this.seekTarget = null;
     if (this.userSeeked && now - this.userSeekAt > SEEK_TIMEOUT_MS) this.userSeeked = false;
     if (this.opening === 'frame' && now - this.openedAt > FIRST_FRAME_TIMEOUT_MS) this.opening = null;
-    if (this.state.status !== 'buffering') this.bufferingSince = null;
+    // Pausado, o mpv não avisa que está carregando depois de um seek; sem isto a sala seguiria sem ele.
+    if (this.state.status !== 'buffering' && !this.seeking) this.bufferingSince = null;
     else this.bufferingSince ??= now;
 
     const readiness = this.computeReadiness();
@@ -214,13 +215,8 @@ export class LocalPlayer extends TypedEmitter<LocalPlayerEvents> {
         return 'failed';
       case 'idle':
         return 'idle';
-      case 'buffering':
-        return this.bufferingSince !== null && Date.now() - this.bufferingSince > BUFFERING_GRACE_MS
-          ? 'buffering'
-          : this.opening
-            ? 'loading'
-            : 'ready';
       default:
+        if (this.bufferingSince !== null && Date.now() - this.bufferingSince > BUFFERING_GRACE_MS) return 'buffering';
         return this.opening ? 'loading' : 'ready';
     }
   }

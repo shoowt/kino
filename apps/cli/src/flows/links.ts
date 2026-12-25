@@ -23,8 +23,8 @@ function addedText(items: QueueItem[]): string {
 /** Campo de link que põe na fila e conta o andamento por `say`. */
 export function createLinkInput(ctx: Ctx, say: (text: string, final: boolean) => void): LinkInput {
   return new LinkInput((link) => {
-    const slow = ctx.engine.links.installed ? '' : ' Na primeira vez, o KINO baixa o suporte a links.';
-    say(`Procurando o vídeo…${slow}`, false);
+    const slow = ctx.engine.room?.role !== 'guest' && ctx.engine.links.needsDownload(link);
+    say(`Procurando o vídeo…${slow ? ' Na primeira vez, o KINO baixa o suporte a esse site.' : ''}`, false);
     ctx.engine
       .addLink(link)
       .then((items) => {
@@ -77,7 +77,7 @@ export async function openLink(ctx: Ctx, given?: string): Promise<void> {
     const { length } = ctx.engine.queue;
     return length > 0 ? pc.dim(`${count(length)} na fila`) : null;
   });
-  const label = ctx.engine.links.installed ? 'Procurando o vídeo…' : 'Baixando o suporte a links (só na primeira vez)…';
+  const label = ctx.engine.links.needsDownload(link) ? 'Baixando o suporte a esse site (só na primeira vez)…' : 'Procurando o vídeo…';
   const items = await withSpinner(label, ctx.engine.addLink(link));
   if (ctx.engine.queue.length > items.length) notice(successLine(addedText(items)));
   await playQueue(ctx);

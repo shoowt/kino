@@ -9,12 +9,14 @@ import { isLocalLink, LinkError, LinkResolver, parseLink } from './links/LinkRes
 import { MAX_QUEUE, type QueueItem } from './links/PlayQueue.js';
 import { CompatMode } from './mpv/compat.js';
 import { MpvController } from './mpv/MpvController.js';
+import { Player } from './player/Player.js';
 import { PlaybackService } from './playback/PlaybackService.js';
 import { RoomGuest } from './room/RoomGuest.js';
 import { RoomHost } from './room/RoomHost.js';
 import { StreamServer } from './torrent/StreamServer.js';
 import { TorrentEngine } from './torrent/TorrentEngine.js';
 import { createLogger } from './util/logger.js';
+import { WebPlayer } from './web/WebPlayer.js';
 
 const log = createLogger('engine');
 
@@ -27,7 +29,7 @@ export class KinoEngine {
   readonly addons: AddonAggregator;
   readonly torrents: TorrentEngine;
   readonly streamServer: StreamServer;
-  readonly player: MpvController;
+  readonly player: Player;
   readonly playback: PlaybackService;
   readonly friends: FriendService;
   readonly links: LinkResolver;
@@ -49,7 +51,7 @@ export class KinoEngine {
     });
     this.streamServer = new StreamServer(this.torrents, { host: this.config.streamHost, port: this.config.streamPort });
     this.links = new LinkResolver(this.config.dataDir);
-    this.player = new MpvController({
+    const mpv = new MpvController({
       mpvPath: this.config.mpvPath,
       extraArgs: this.config.mpvExtraArgs,
       fullscreen: this.config.mpvFullscreen,
@@ -58,6 +60,7 @@ export class KinoEngine {
       compat: new CompatMode(path.join(this.config.dataDir, 'mpv-compat.json'), this.config.mpvCompat),
       extractor: this.links,
     });
+    this.player = new Player(mpv, new WebPlayer({ browser: this.config.browser }));
     this.playback = new PlaybackService(this.addons, this.torrents, this.streamServer, this.player, this.links);
     this.friends = new FriendService({ dataDir: this.config.dataDir, bootstrap: this.config.roomBootstrap });
   }
@@ -155,6 +158,7 @@ export { LinkError, LinkResolver } from './links/LinkResolver.js';
 export { LINK_TYPE, linkRequest, type QueueItem } from './links/PlayQueue.js';
 export { MpvController, PlayerError } from './mpv/MpvController.js';
 export { MpvIpc, MpvCommandError, MpvConnectionError } from './mpv/MpvIpc.js';
+export { Player } from './player/Player.js';
 export { PlaybackService, PlaybackError } from './playback/PlaybackService.js';
 export { formatRoomCode, normalizeRoomCode } from './room/code.js';
 export { RoomError, type RoomActivity, type RoomEvents, type RoomPerson, type RoomView } from './room/protocol.js';

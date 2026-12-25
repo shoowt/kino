@@ -82,7 +82,8 @@ export interface ExternalSubtitle {
   select?: boolean;
 }
 
-type MpvControllerEvents = {
+/** Eventos comuns ao mpv e ao player do navegador. */
+export type PlayerEvents = {
   state: [PlayerState];
   /** Fim natural do arquivo (EOF). */
   ended: [];
@@ -128,7 +129,7 @@ function clamp(value: number, min: number, max: number): number {
  * Gerencia o processo do MPV e expõe uma API de alto nível:
  * carregamento de mídia, comandos de controle, faixas de áudio/legenda e telemetria contínua.
  */
-export class MpvController extends TypedEmitter<MpvControllerEvents> {
+export class MpvController extends TypedEmitter<PlayerEvents> {
   private process: ChildProcess | null = null;
   private ipc: MpvIpc | null = null;
   private socketPath: string | null = null;

@@ -13,7 +13,9 @@ import {
 import type { AddonAggregator } from '../addons/AddonAggregator.js';
 import { needsExtractor, type LinkResolver } from '../links/LinkResolver.js';
 import { LINK_TYPE, linkRequest, PlayQueue } from '../links/PlayQueue.js';
-import { PlayerError, type MpvController } from '../mpv/MpvController.js';
+import { isYoutubeId } from '../links/youtube.js';
+import { PlayerError } from '../mpv/MpvController.js';
+import type { Player } from '../player/Player.js';
 import type { StreamServer } from '../torrent/StreamServer.js';
 import { TorrentError, trackersFromSources, type TorrentEngine } from '../torrent/TorrentEngine.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
@@ -65,7 +67,7 @@ function formatEpisodeLabel(video: MetaVideo | undefined): string | null {
 
 /**
  * Orquestra a reprodução: resolve o stream (HTTP direto, torrent ou YouTube),
- * prepara o torrent no servidor local, abre no MPV, carrega legendas dos addons
+ * prepara o torrent no servidor local, abre no player certo, carrega legendas dos addons
  * e implementa o "próximo episódio" respeitando o `bingeGroup`.
  */
 export class PlaybackService extends TypedEmitter<PlaybackEvents> {
@@ -81,7 +83,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     private readonly addons: AddonAggregator,
     private readonly torrents: TorrentEngine,
     private readonly streamServer: StreamServer,
-    private readonly player: MpvController,
+    private readonly player: Player,
     private readonly links: LinkResolver,
   ) {
     super();
@@ -124,7 +126,8 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       const isLink = request.type === LINK_TYPE;
       const metaPromise = isLink ? null : this.addons.getMeta(request.type, request.metaId).catch(() => null);
       const source = await this.resolveSource(request.stream, videoId, token);
-      if (source.kind === 'youtube' || (isLink && needsExtractor(source.url))) {
+      const inBrowser = source.kind === 'youtube';
+      if (isLink && !inBrowser && needsExtractor(source.url)) {
         if (!this.links.installed) this.status('installing-links', videoId, null);
         await this.links.ensure();
       }
@@ -132,23 +135,25 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       if (!this.isCurrent(token)) return;
       context.meta = meta;
 
+      await this.player.select(inBrowser ? 'web' : 'mpv');
+      if (!this.isCurrent(token)) return;
       this.player.setMedia(this.buildNowPlaying(request, meta, source));
-      this.status('starting', videoId, null);
+      this.status(inBrowser ? 'opening-browser' : 'starting', videoId, this.player.browserUrl);
 
       await this.player.load(source.url, {
         title: this.buildTitle(request, meta),
         startTime: request.startTime,
         headers: source.headers,
         paused: this.startPaused,
-        timeoutMs: source.kind === 'torrent' ? 180_000 : 60_000,
+        timeoutMs: source.kind === 'torrent' ? 180_000 : inBrowser ? undefined : 60_000,
       });
       if (!this.isCurrent(token)) return;
       this.status('started', videoId, null);
 
-      if (request.fetchSubtitles !== false && !isLink) await this.loadSubtitles(request, source, token);
+      if (request.fetchSubtitles !== false && !isLink && !inBrowser) await this.loadSubtitles(request, source, token);
     } catch (err) {
       if (!this.isCurrent(token)) return;
-      const blocked = request.type === LINK_TYPE && err instanceof PlayerError ? ' O site pode ter bloqueado esta conexão.' : '';
+      const blocked = request.type === LINK_TYPE && !request.stream.ytId && err instanceof PlayerError ? ' O site pode ter bloqueado esta conexão.' : '';
       const message = `${errorMessage(err)}${blocked}`;
       log.error(`Falha ao reproduzir ${videoId}: ${message}`);
       // O erro é exibido pelo evento `playback.status`; sem mídia aberta, a barra do player some.
@@ -255,6 +260,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
         };
 
       case 'youtube':
+        if (!isYoutubeId(stream.ytId as string)) throw new PlaybackError('Vídeo do YouTube inválido.');
         return {
           url: `https://www.youtube.com/watch?v=${encodeURIComponent(stream.ytId as string)}`,
           kind: 'youtube',

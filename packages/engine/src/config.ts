@@ -15,6 +15,8 @@ export interface EngineConfig {
   /** Argumentos extras repassados ao MPV. */
   mpvExtraArgs: string[];
   mpvFullscreen: boolean;
+  /** Programa que abre o YouTube; `null` = navegador padrão, `0` = não abrir sozinho. */
+  browser: string | null;
   /** Vídeo sem placa de vídeo: `null` decide sozinho. */
   mpvCompat: boolean | null;
   /** Timeout das requisições aos addons (ms). */
@@ -69,6 +71,7 @@ export function loadConfig(overrides: Partial<EngineConfig> = {}): EngineConfig 
     mpvPath: process.env.KINO_MPV_PATH || null,
     mpvExtraArgs: listFromEnv('KINO_MPV_ARGS', [], ' '),
     mpvFullscreen: process.env.KINO_MPV_FULLSCREEN === '1',
+    browser: process.env.KINO_BROWSER || null,
     mpvCompat: process.env.KINO_MPV_COMPAT ? process.env.KINO_MPV_COMPAT !== '0' : null,
     addonTimeoutMs: intFromEnv('KINO_ADDON_TIMEOUT_MS', 15_000),
     torrentMetadataTimeoutMs: intFromEnv('KINO_TORRENT_METADATA_TIMEOUT_MS', 60_000),
