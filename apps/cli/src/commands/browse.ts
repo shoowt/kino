@@ -15,6 +15,7 @@ import {
   type ListName,
   type MediaType,
 } from '../flows/catalogs.js';
+import { isLink, openLink } from '../flows/links.js';
 import { loadMeta, openTitle, printMetaHeader, type OpenOptions } from '../flows/title.js';
 import { BACK, choose, notice, Separator, type ChoiceItem } from '../ui/prompt.js';
 import { isInteractive, withSpinner } from '../ui/term.js';
@@ -120,6 +121,10 @@ const IMDB_ID = /^(tt\d+)(?::(\d+):(\d+))?$/;
 /** `kino play <id|termo>`: com id vai direto ao título; com texto, usa o primeiro resultado da busca. */
 export async function play(ctx: Ctx, target: string, options: OpenOptions & { type?: MediaType }): Promise<void> {
   if (!isInteractive) throw new CliError('kino play precisa de um terminal interativo.');
+  if (isLink(target)) {
+    await openLink(ctx, target);
+    return;
+  }
   const match = IMDB_ID.exec(target);
   if (match?.[1]) {
     const season = options.season ?? (match[2] ? Number(match[2]) : undefined);

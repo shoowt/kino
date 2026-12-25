@@ -142,7 +142,7 @@ export interface TorrentStats {
   ready: boolean;
 }
 
-export type PlaybackPhase = 'resolving' | 'connecting-peers' | 'fetching-subtitles' | 'starting' | 'started' | 'failed';
+export type PlaybackPhase = 'resolving' | 'connecting-peers' | 'installing-links' | 'fetching-subtitles' | 'starting' | 'started' | 'failed';
 
 export interface PlaybackStatus {
   phase: PlaybackPhase;

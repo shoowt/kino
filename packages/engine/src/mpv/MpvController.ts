@@ -57,6 +57,8 @@ export interface MpvControllerOptions {
   preferredSubtitleLangs: string[];
   telemetryIntervalMs: number;
   compat: CompatMode;
+  /** yt-dlp do KINO, com que o mpv abre páginas de vídeo, e o Node que ele usa. */
+  extractor: { program: string; runtime: string };
 }
 
 /** Gravar o relatório de falha do sistema pode atrasar o fim do processo. */
@@ -410,6 +412,10 @@ export class MpvController extends TypedEmitter<MpvControllerEvents> {
       '--demuxer-readahead-secs=30',
       '--network-timeout=60',
       '--ytdl=yes',
+      `--script-opts-append=ytdl_hook-ytdl_path=${this.options.extractor.program}${path.delimiter}yt-dlp`,
+      `--ytdl-raw-options-append=js-runtimes=${this.options.extractor.runtime}`,
+      // Acima de 1080p pesa muito em máquinas simples e em conexões comuns.
+      '--ytdl-format=bestvideo[height<=?1080]+bestaudio/best[height<=?1080]/best',
       '--sub-auto=fuzzy',
       `--slang=${this.options.preferredSubtitleLangs.join(',')}`,
       ...(this.options.compat.enabled ? compatArgs() : []),

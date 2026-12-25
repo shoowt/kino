@@ -5,6 +5,8 @@ import { AddonClient } from './addons/AddonClient.js';
 import { AddonStore } from './addons/AddonStore.js';
 import { loadConfig, type EngineConfig } from './config.js';
 import { FriendService } from './friends/FriendService.js';
+import { isLocalLink, LinkError, LinkResolver, parseLink } from './links/LinkResolver.js';
+import { MAX_QUEUE, type QueueItem } from './links/PlayQueue.js';
 import { CompatMode } from './mpv/compat.js';
 import { MpvController } from './mpv/MpvController.js';
 import { PlaybackService } from './playback/PlaybackService.js';
@@ -28,6 +30,7 @@ export class KinoEngine {
   readonly player: MpvController;
   readonly playback: PlaybackService;
   readonly friends: FriendService;
+  readonly links: LinkResolver;
 
   /** Sala aberta neste processo, como anfitrião ou convidado. */
   room: RoomHost | RoomGuest | null = null;
@@ -45,6 +48,7 @@ export class KinoEngine {
       idleTimeoutMs: this.config.torrentIdleTimeoutMs,
     });
     this.streamServer = new StreamServer(this.torrents, { host: this.config.streamHost, port: this.config.streamPort });
+    this.links = new LinkResolver(this.config.dataDir);
     this.player = new MpvController({
       mpvPath: this.config.mpvPath,
       extraArgs: this.config.mpvExtraArgs,
@@ -52,8 +56,9 @@ export class KinoEngine {
       preferredSubtitleLangs: this.config.preferredSubtitleLangs,
       telemetryIntervalMs: this.config.telemetryIntervalMs,
       compat: new CompatMode(path.join(this.config.dataDir, 'mpv-compat.json'), this.config.mpvCompat),
+      extractor: this.links,
     });
-    this.playback = new PlaybackService(this.addons, this.torrents, this.streamServer, this.player);
+    this.playback = new PlaybackService(this.addons, this.torrents, this.streamServer, this.player, this.links);
     this.friends = new FriendService({ dataDir: this.config.dataDir, bootstrap: this.config.roomBootstrap });
   }
 
@@ -70,7 +75,13 @@ export class KinoEngine {
   /** Abre uma sala; quem tiver o código assiste junto. */
   async createRoom(name: string): Promise<RoomHost> {
     await this.leaveRoom();
-    const room = await RoomHost.create({ player: this.player, playback: this.playback, name, bootstrap: this.config.roomBootstrap });
+    const room = await RoomHost.create({
+      player: this.player,
+      playback: this.playback,
+      links: this.links,
+      name,
+      bootstrap: this.config.roomBootstrap,
+    });
     this.trackRoom(room);
     return room;
   }
@@ -81,6 +92,33 @@ export class KinoEngine {
     const room = await RoomGuest.join({ player: this.player, playback: this.playback, code, name, bootstrap: this.config.roomBootstrap });
     this.trackRoom(room);
     return room;
+  }
+
+  /** Links à espera, da sala ou só deste usuário. */
+  get queue(): readonly QueueItem[] {
+    return this.room?.role === 'guest' ? this.room.queue : this.playback.queue.items;
+  }
+
+  /**
+   * Põe um link na fila e retorna o que entrou. Para convidados, quem responde é o anfitrião,
+   * pelos eventos da sala, e o retorno é vazio.
+   */
+  async addLink(input: string): Promise<QueueItem[]> {
+    const url = parseLink(input);
+    const { room } = this;
+    if (room && isLocalLink(url)) throw new LinkError('Esse endereço só abre na sua rede, não para quem está na sala.');
+    if (room?.role === 'guest') {
+      room.addLink(url.href);
+      return [];
+    }
+    const added = this.playback.queue.add(await this.links.resolve(url), room?.hostName ?? this.friends.name ?? 'Você');
+    if (added.length === 0) throw new LinkError(`A fila está cheia (${MAX_QUEUE} vídeos).`);
+    return added;
+  }
+
+  removeLink(id: string): void {
+    if (this.room?.role === 'guest') this.room.removeLink(id);
+    else this.playback.queue.remove(id);
   }
 
   async leaveRoom(): Promise<void> {
@@ -113,6 +151,8 @@ export { AddonAggregator, AddonNotFoundError, ProtectedAddonError } from './addo
 export { AddonClient, AddonRequestError } from './addons/AddonClient.js';
 export { FriendError, FriendService, type Friend, type FriendInvite } from './friends/FriendService.js';
 export { formatFriendCode, parseFriendCode } from './friends/code.js';
+export { LinkError, LinkResolver } from './links/LinkResolver.js';
+export { LINK_TYPE, linkRequest, type QueueItem } from './links/PlayQueue.js';
 export { MpvController, PlayerError } from './mpv/MpvController.js';
 export { MpvIpc, MpvCommandError, MpvConnectionError } from './mpv/MpvIpc.js';
 export { PlaybackService, PlaybackError } from './playback/PlaybackService.js';

@@ -4,6 +4,7 @@ import type { Ctx } from '../context.js';
 import { ask, BACK, choose, liveScreen, notice, setStatusLine } from '../ui/prompt.js';
 import { columns, errorLine, withSpinner } from '../ui/term.js';
 import { startFriends, systemName } from './friends.js';
+import { createLinkInput, playQueue, queueLines, removeFromQueue } from './links.js';
 import { runPlayer } from './player.js';
 import { activityText, peopleLines, roomLine } from './roomText.js';
 
@@ -56,11 +57,18 @@ async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
   const off = friends.on('declined', (name) => {
     news = `${name} não pode agora.`;
   });
+  const { queue } = ctx.engine.playback;
+  let added = new AbortController();
+  const offAdded = queue.on('added', () => added.abort());
+  const links = createLinkInput(ctx, (text) => {
+    news = text;
+  });
   if (friend) call(friend);
 
-  let key: 'return' | 'x' | 'c' | typeof BACK | null;
+  let key: 'return' | 'x' | 'c' | 'p' | 'd' | typeof BACK | null;
   try {
     for (;;) {
+      added = new AbortController();
       key = await liveScreen(
         () => [
           `Código da sala: ${pc.bold(pc.cyan(room.code))}`,
@@ -69,11 +77,26 @@ async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
           'Na sala',
           ...peopleLines(room.view),
           '',
+          ...queueLines(ctx),
           ...(news ? [pc.yellow(news), ''] : []),
-          pc.dim(`enter escolher o que assistir${friends.name ? ' · c chamar amigo' : ''} · x fechar a sala`),
+          pc.dim('cole um link para assistir (ou aperte u) · enter escolher filme ou série'),
+          pc.dim(`${queue.items.length > 0 ? 'p tocar a fila · d tirar da fila · ' : ''}${friends.name ? 'c chamar amigo · ' : ''}x fechar a sala`),
         ],
-        friends.name ? ['return', 'x', 'c'] : ['return', 'x'],
+        ['return', 'x', ...(friends.name ? (['c'] as const) : []), ...(queue.items.length > 0 ? (['p', 'd'] as const) : [])],
+        added.signal,
+        {},
+        links,
       );
+      // Nada está tocando aqui: um link novo, de qualquer pessoa da sala, começa na hora.
+      if (key === null || key === 'p') {
+        await playQueue(ctx);
+        news = '';
+        continue;
+      }
+      if (key === 'd') {
+        await removeFromQueue(ctx);
+        continue;
+      }
       if (key !== 'c') break;
       const online = friends.list.filter((f) => f.online);
       if (online.length === 0) {
@@ -85,6 +108,8 @@ async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
     }
   } finally {
     off();
+    offAdded();
+    links.dispose();
   }
   if (key !== 'x') return;
   await withSpinner('Fechando a sala…', ctx.engine.leaveRoom());
@@ -125,6 +150,12 @@ async function followRoom(ctx: Ctx, room: RoomGuest): Promise<void> {
   room.on('activity', (activity) => {
     lastActivity = activityText(activity);
   });
+  room.on('linkFailed', (reason) => {
+    lastActivity = reason;
+  });
+  const links = createLinkInput(ctx, (text) => {
+    lastActivity = text;
+  });
 
   try {
     while (!ended) {
@@ -145,12 +176,16 @@ async function followRoom(ctx: Ctx, room: RoomGuest): Promise<void> {
           'Na sala',
           ...peopleLines(room.view),
           '',
+          ...queueLines(ctx),
           pc.dim(lastActivity),
-          pc.dim(`${canReopen ? 'r voltar a assistir · ' : ''}q sair da sala`),
+          pc.dim(`cole um link para pôr na fila (ou aperte u) · ${canReopen ? 'r voltar a assistir · ' : ''}${room.queue.length > 0 ? 'd tirar da fila · ' : ''}q sair da sala`),
         ],
-        canReopen ? ['q', 'r'] : ['q'],
+        ['q', ...(canReopen ? (['r'] as const) : []), ...(room.queue.length > 0 ? (['d'] as const) : [])],
         wake.signal,
+        {},
+        links,
       );
+      if (key === 'd') await removeFromQueue(ctx);
       if (key === 'q' || key === BACK) return;
       if (key === 'r') {
         dismissed = false;
@@ -158,6 +193,7 @@ async function followRoom(ctx: Ctx, room: RoomGuest): Promise<void> {
       }
     }
   } finally {
+    links.dispose();
     await ctx.engine.leaveRoom();
   }
 }

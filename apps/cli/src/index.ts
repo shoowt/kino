@@ -21,6 +21,7 @@ ${pc.bold('Uso')}
   kino new      [filmes|series]      lançamentos        ${pc.dim('(aliases: lancamentos, novos)')}
   kino search   <termo>              buscar             ${pc.dim('(alias: buscar)')}
   kino play     <id|termo>           abrir e assistir   ${pc.dim('(ex.: kino play tt0903747 -s 1 -e 1)')}
+  kino play     <link>               assistir um vídeo de um site
   kino info     <id>                 detalhes de um título
   kino generos  [filmes|series]      gêneros disponíveis para -g
   kino catalogos                     catálogos de todos os addons
@@ -52,7 +53,7 @@ ${pc.bold('Opções')}
   -h, --help                   esta ajuda
 
 ${pc.bold('No player')}
-  espaço pausar · ←/→ 10s · j/l 1min · ↑/↓ volume · m mudo · a áudio · s legenda · f tela cheia · n próximo · q sair
+  espaço pausar · ←/→ 10s · j/l 1min · ↑/↓ volume · m mudo · a áudio · s legenda · f tela cheia · n próximo · u link · q sair
 `;
 
 const LIST_ALIASES: Record<string, ListName> = {

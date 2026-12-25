@@ -10,7 +10,7 @@ const STATUS: Record<RoomPerson['status'], string> = {
   failed: 'não conseguiu abrir',
 };
 
-export function activityText({ kind, name, position }: RoomActivity): string {
+export function activityText({ kind, name, position, title }: RoomActivity): string {
   switch (kind) {
     case 'join':
       return `${name} entrou na sala`;
@@ -23,7 +23,9 @@ export function activityText({ kind, name, position }: RoomActivity): string {
     case 'seek':
       return `${name} foi para ${formatTime(position)}`;
     case 'next':
-      return `${name} pediu o próximo episódio`;
+      return `${name} pediu o próximo`;
+    case 'queue':
+      return `${name} pôs na fila: ${title ?? 'um link'}`;
   }
 }
 

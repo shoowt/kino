@@ -3,11 +3,12 @@ import { manageAddons } from '../commands/addons.js';
 import { catalogs, search, showList } from '../commands/browse.js';
 import type { Ctx } from '../context.js';
 import { answerInvites, friendsMenu, pendingRequests, startFriends, wakeOnFriends } from './friends.js';
+import { isLink, openLink, queueMenu } from './links.js';
 import { roomMenu } from './room.js';
 import { ask, BACK, choose, notice, Separator } from '../ui/prompt.js';
 import { errorLine } from '../ui/term.js';
 
-type MenuAction = 'search' | 'popular' | 'rated' | 'new' | 'catalogs' | 'room' | 'friends' | 'addons' | 'quit';
+type MenuAction = 'search' | 'popular' | 'rated' | 'new' | 'catalogs' | 'links' | 'room' | 'friends' | 'addons' | 'quit';
 
 /** Menu principal (`kino` sem argumentos). */
 export async function mainMenu(ctx: Ctx): Promise<void> {
@@ -32,6 +33,7 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
         { value: 'rated', name: 'Mais bem avaliados' },
         { value: 'new', name: 'Lançamentos' },
         { value: 'catalogs', name: 'Outros catálogos' },
+        { value: 'links', name: `Abrir link${ctx.engine.queue.length > 0 ? pc.dim(`  ${ctx.engine.queue.length} na fila`) : ''}` },
         { value: 'room', name: ctx.engine.room ? 'Sala aberta' : 'Assistir junto' },
         { value: 'friends', name: `Amigos${requests > 0 ? pc.yellow(`  ${requests} ${requests === 1 ? 'pedido novo' : 'pedidos novos'}`) : ''}` },
         new Separator(' '),
@@ -49,7 +51,9 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
       switch (action) {
         case 'search': {
           const query = await ask('Buscar filme ou série');
-          if (query !== BACK) await search(ctx, query, { limit: 20 });
+          if (query === BACK) break;
+          if (isLink(query)) await openLink(ctx, query);
+          else await search(ctx, query, { limit: 20 });
           break;
         }
         case 'popular':
@@ -59,6 +63,9 @@ export async function mainMenu(ctx: Ctx): Promise<void> {
           break;
         case 'catalogs':
           await catalogs(ctx, undefined, { limit: 100 });
+          break;
+        case 'links':
+          await queueMenu(ctx);
           break;
         case 'room':
           await roomMenu(ctx);

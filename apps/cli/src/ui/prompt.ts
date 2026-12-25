@@ -1,6 +1,7 @@
 import { input, select, Separator } from '@inquirer/prompts';
 import pc from 'picocolors';
 import { listenKeys } from './keyboard.js';
+import type { LinkInput } from './linkInput.js';
 
 export { Separator };
 
@@ -142,13 +143,14 @@ export function choose<T>(
 /**
  * Tela que se redesenha sozinha até uma tecla de `keys` (ou Esc) ser pressionada ou `signal` abortar.
  * Retorna a tecla, `BACK` para Esc ou `null` se foi interrompida por `signal`.
- * As teclas de `handlers` agem sem sair da tela.
+ * As teclas de `handlers` agem sem sair da tela, e `links` recebe links colados.
  */
 export function liveScreen<K extends string>(
   render: () => string[],
   keys: readonly K[],
   signal?: AbortSignal,
   handlers: Record<string, () => void> = {},
+  links?: LinkInput,
 ): Promise<K | Back | null> {
   const { stdin, stdout } = process;
   return new Promise((resolve, reject) => {
@@ -156,7 +158,7 @@ export function liveScreen<K extends string>(
     const notices = pendingNotices.splice(0);
     if (notices.length > 0) notices.push('');
     const draw = () => {
-      const content = [pc.bold('K I N O'), '', ...notices, ...render()];
+      const content = [pc.bold('K I N O'), '', ...notices, ...render(), ...(links?.line ? ['', links.line] : [])];
       const key = content.join('\n');
       if (key === previous) return;
       previous = key;
@@ -173,6 +175,7 @@ export function liveScreen<K extends string>(
     const onAbort = () => finish(null);
     const onKey = (str: string | undefined, key: { name?: string; ctrl?: boolean } | undefined) => {
       if (key?.ctrl && key.name === 'c') finish(new QuitSignal());
+      else if (links?.handle(str, key)) draw();
       else if (key?.name === 'escape') finish(BACK);
       else {
         const match = keys.find((k) => k === (key?.name ?? str));

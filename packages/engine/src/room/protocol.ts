@@ -1,4 +1,5 @@
 import type { PlayRequest, Stream, Subtitle } from '@kino/shared';
+import { MAX_QUEUE, type QueueItem } from '../links/PlayQueue.js';
 
 export const ROOM_PROTOCOL_VERSION = 1;
 
@@ -29,9 +30,11 @@ export interface RoomView {
 }
 
 export interface RoomActivity {
-  kind: 'join' | 'leave' | 'pause' | 'play' | 'seek' | 'next';
+  kind: 'join' | 'leave' | 'pause' | 'play' | 'seek' | 'next' | 'queue';
   name: string;
   position: number | null;
+  /** O que entrou na fila. */
+  title?: string;
 }
 
 export type RoomEvents = {
@@ -41,13 +44,19 @@ export type RoomEvents = {
   media: [PlayRequest | null];
   /** A sala acabou; a mensagem explica o motivo e é `null` se a saída partiu daqui. */
   closed: [string | null];
+  /** A fila de links mudou. */
+  queue: [];
+  /** Um link enviado por este convidado não pôde entrar na fila. */
+  linkFailed: [string];
 };
 
 export type GuestMessage =
   | { t: 'hello'; version: number; name: string; proof: string }
   | { t: 'ping'; at: number }
   | { t: 'status'; media: number; status: Readiness }
-  | { t: 'control'; id: number; paused?: boolean; seek?: number; next?: boolean };
+  | { t: 'control'; id: number; paused?: boolean; seek?: number; next?: boolean }
+  | { t: 'link'; url: string }
+  | { t: 'unlink'; id: string };
 
 export interface SyncMessage {
   t: 'sync';
@@ -60,7 +69,10 @@ export interface SyncMessage {
 }
 
 export type HostMessage =
-  | { t: 'welcome' }
+  /** `links`: esta versão do anfitrião tem a fila de links. */
+  | { t: 'welcome'; links: boolean }
+  | { t: 'queue'; items: QueueItem[] }
+  | { t: 'linkFailed'; reason: string }
   | { t: 'refused'; reason: 'version' | 'full' }
   | { t: 'pong'; at: number }
   | { t: 'people'; people: RoomPerson[]; waitingFor: string[] }
@@ -77,20 +89,20 @@ export type HostMessage =
 type Raw = Record<string, unknown>;
 
 const READINESS: readonly string[] = ['idle', 'loading', 'buffering', 'ready', 'failed'];
-const ACTIVITY: readonly string[] = ['join', 'leave', 'pause', 'play', 'seek', 'next'];
+const ACTIVITY: readonly string[] = ['join', 'leave', 'pause', 'play', 'seek', 'next', 'queue'];
 
 function isRaw(value: unknown): value is Raw {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function text(value: unknown, max: number): string | undefined {
+export function cleanText(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined;
   const clean = value.replace(/[\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, max);
   return clean || undefined;
 }
 
 export function cleanName(value: unknown): string {
-  return text(value, 24) ?? 'Alguém';
+  return cleanText(value, 24) ?? 'Alguém';
 }
 
 function finite(value: unknown, min: number, max: number): number | undefined {
@@ -138,21 +150,21 @@ function parseStream(value: unknown): Stream | null {
     infoHash,
     ytId,
     fileIdx: counter(value.fileIdx),
-    name: text(value.name, 200),
-    title: text(value.title, 500),
+    name: cleanText(value.name, 200),
+    title: cleanText(value.title, 500),
     sources: list(value.sources, 60).filter(
       (s): s is string => typeof s === 'string' && s.length <= 500 && /^(tracker:(udp|https?|wss?):\/\/|dht:)\S+$/i.test(s),
     ),
     subtitles: list(value.subtitles, 40).flatMap((s): Subtitle[] => {
       const subUrl = isRaw(s) ? webUrl(s.url) : undefined;
       if (!isRaw(s) || !subUrl) return [];
-      return [{ id: text(s.id, 200) ?? subUrl, url: subUrl, lang: text(s.lang, 20) ?? 'und', label: text(s.label, 100) }];
+      return [{ id: cleanText(s.id, 200) ?? subUrl, url: subUrl, lang: cleanText(s.lang, 20) ?? 'und', label: cleanText(s.label, 100) }];
     }),
     behaviorHints: {
-      bingeGroup: text(hints.bingeGroup, 300),
-      videoHash: text(hints.videoHash, 100),
+      bingeGroup: cleanText(hints.bingeGroup, 300),
+      videoHash: cleanText(hints.videoHash, 100),
       videoSize: counter(hints.videoSize),
-      filename: text(hints.filename, 500),
+      filename: cleanText(hints.filename, 500),
       ...(proxy ? { proxyHeaders: { request: proxy } } : {}),
     },
   };
@@ -161,17 +173,17 @@ function parseStream(value: unknown): Stream | null {
 export function parsePlayRequest(value: unknown): PlayRequest | null {
   if (!isRaw(value)) return null;
   const stream = parseStream(value.stream);
-  const type = text(value.type, 50);
-  const metaId = text(value.metaId, 500);
-  const videoId = text(value.videoId, 500);
+  const type = cleanText(value.type, 50);
+  const metaId = cleanText(value.metaId, 500);
+  const videoId = cleanText(value.videoId, 500);
   if (!stream || !type || !metaId || !videoId) return null;
   return {
     stream,
     type,
     metaId,
     videoId,
-    title: text(value.title, 300),
-    addonId: text(value.addonId, 300),
+    title: cleanText(value.title, 300),
+    addonId: cleanText(value.addonId, 300),
     startTime: finite(value.startTime, 0, MAX_SECONDS),
   };
 }
@@ -202,17 +214,43 @@ export function parseGuestMessage(raw: unknown): GuestMessage | null {
         next: raw.next === true,
       };
     }
+    case 'link': {
+      const url = webUrl(raw.url);
+      return url ? { t: 'link', url } : null;
+    }
+    case 'unlink':
+      return typeof raw.id === 'string' ? { t: 'unlink', id: raw.id } : null;
     default:
       return null;
   }
+}
+
+function parseQueueItem(value: unknown): QueueItem[] {
+  if (!isRaw(value) || typeof value.id !== 'string' || !/^[\w-]{1,40}$/.test(value.id)) return [];
+  const url = webUrl(value.url);
+  if (!url) return [];
+  return [
+    {
+      id: value.id,
+      url,
+      title: cleanText(value.title, 200) ?? url,
+      duration: finite(value.duration, 0, MAX_SECONDS) ?? null,
+      by: cleanName(value.by),
+    },
+  ];
 }
 
 export function parseHostMessage(raw: unknown): HostMessage | null {
   if (!isRaw(raw)) return null;
   switch (raw.t) {
     case 'welcome':
+      return { t: 'welcome', links: raw.links === true };
     case 'bye':
-      return { t: raw.t };
+      return { t: 'bye' };
+    case 'queue':
+      return { t: 'queue', items: list(raw.items, MAX_QUEUE).flatMap(parseQueueItem) };
+    case 'linkFailed':
+      return { t: 'linkFailed', reason: cleanText(raw.reason, 200) ?? 'Não foi possível abrir esse link.' };
     case 'refused':
       return { t: 'refused', reason: raw.reason === 'full' ? 'full' : 'version' };
     case 'pong': {
@@ -248,7 +286,7 @@ export function parseHostMessage(raw: unknown): HostMessage | null {
       if (!isRaw(a) || !ACTIVITY.includes(a.kind as string)) return null;
       return {
         t: 'activity',
-        activity: { kind: a.kind as RoomActivity['kind'], name: cleanName(a.name), position: finite(a.position, 0, MAX_SECONDS) ?? null },
+        activity: { kind: a.kind as RoomActivity['kind'], name: cleanName(a.name), position: finite(a.position, 0, MAX_SECONDS) ?? null, title: cleanText(a.title, 200) },
       };
     }
     default:

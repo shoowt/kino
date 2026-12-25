@@ -3,6 +3,7 @@ import pc from 'picocolors';
 import type { Ctx } from '../context.js';
 import { listenKeys } from '../ui/keyboard.js';
 import { clearScreen, notice, QuitSignal } from '../ui/prompt.js';
+import { createLinkInput, queueSummary } from './links.js';
 import { activityText, roomLine } from './roomText.js';
 import { columns, fit, formatBytes, formatTime, oneLine } from '../ui/term.js';
 
@@ -12,6 +13,7 @@ const PHASE_LABEL: Record<PlaybackStatus['phase'], string> = {
   resolving: 'Preparando…',
   'connecting-peers': 'Conectando aos peers do torrent…',
   'fetching-subtitles': 'Buscando legendas…',
+  'installing-links': 'Baixando o suporte a links (só na primeira vez)…',
   starting: 'Abrindo no mpv…',
   started: 'Reproduzindo',
   failed: 'Falhou',
@@ -60,7 +62,7 @@ function progressBar(position: number, duration: number | null, width: number): 
   return pc.white('━'.repeat(filled)) + pc.dim('─'.repeat(width - filled));
 }
 
-const HELP = 'espaço pausar · ←/→ 10s · j/l 1min · ↑/↓ volume · m mudo · a áudio · s legenda · f tela cheia · n próximo · q sair';
+const HELP = 'espaço pausar · ←/→ 10s · j/l 1min · ↑/↓ volume · m mudo · a áudio · s legenda · f tela cheia · n próximo · u link · q sair';
 
 const GUEST_HELP = `q sair da sala · ${HELP.replace(' · q sair', '')}`;
 const HOST_HELP = `q parar para todos · ${HELP.replace(' · q sair', '')}`;
@@ -89,10 +91,12 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
   let lastMedia: { title: string; subtitle: string | null; position: number; duration: number | null } | null = null;
 
   return new Promise<PlayerOutcome>((resolve, reject) => {
-    const notify = (text: string) => {
-      flash = { text, until: Date.now() + 2500 };
+    const notify = (text: string, duration = 2500) => {
+      flash = { text, until: Date.now() + duration };
       render();
     };
+
+    const links = createLinkInput(ctx, (text, final) => notify(text, final ? 5_000 : 120_000));
 
     const send = (command: PlayerCommand) => {
       engine.player.execute(command).catch((err: unknown) => notify(pc.red((err as Error).message)));
@@ -109,6 +113,12 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       if (kind === 'sub') send({ type: 'selectSubtitle', trackId: next });
       const label = trackLabel(tracks.find((t) => t.id === next));
       notify(`${kind === 'audio' ? 'Áudio' : 'Legenda'}: ${label}`);
+    };
+
+    const canSkipFailure = (): boolean => !isGuest && engine.queue.length > 0;
+
+    const playNext = () => {
+      engine.playback.playNext().catch((err: unknown) => notify(pc.red((err as Error).message)));
     };
 
     const lines = (): string[] => {
@@ -151,10 +161,11 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         `${statusText}${pc.dim(` · ${fit(info, Math.max(0, width - 22))}`)}`,
         pc.dim(fit(network.join(' · '), width)),
         room && engine.room === room ? roomLine(room.view, width) : '',
-        flash && flash.until > Date.now() ? fit(flash.text, width) : '',
-        pc.dim(fit(failure ? 'pressione qualquer tecla para voltar' : isGuest ? GUEST_HELP : room && room.view.people.length > 1 ? HOST_HELP : HELP, width)),
+        links.line ?? (flash && flash.until > Date.now() ? fit(flash.text, width) : ''),
+        queueSummary(ctx, width),
+        pc.dim(fit(failure ? (canSkipFailure() ? 'n próximo da fila · qualquer outra tecla volta' : 'pressione qualquer tecla para voltar') : isGuest ? GUEST_HELP : room && room.view.people.length > 1 ? HOST_HELP : HELP, width)),
       ];
-      if (media?.hasNextVideo && state.status === 'ended' && !failure) {
+      if (media?.hasNextVideo && engine.queue.length === 0 && state.status === 'ended' && !failure && !links.line) {
         result[7] = pc.cyan('Fim do episódio · n próximo episódio · q sair');
       }
       return result;
@@ -186,6 +197,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         notice(`${pc.dim('■')} ${lastMedia.title}${lastMedia.subtitle ? pc.dim(` — ${lastMedia.subtitle}`) : ''}${where}`);
       }
       clearInterval(timer);
+      links.dispose();
       for (const off of unsubscribers) off();
       stdin.off('keypress', onKey);
       out.off('resize', onResize);
@@ -209,7 +221,12 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         return;
       }
       if (failure) {
-        finish('failed');
+        if (key?.name === 'n' && canSkipFailure()) playNext();
+        else finish('failed');
+        return;
+      }
+      if (links.handle(str, key)) {
+        render();
         return;
       }
       switch (key?.name ?? str) {
@@ -249,15 +266,15 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         case 'n':
           if (room?.role === 'guest') {
             room.next();
-            notify('Próximo episódio pedido à sala…');
+            notify('Próximo pedido à sala…');
             return;
           }
           if (!engine.playback.hasNext()) {
-            notify('Não há próximo episódio');
+            notify('Não há próximo episódio nem link na fila');
             return;
           }
-          notify('Próximo episódio…');
-          engine.playback.playNext().catch((err: unknown) => notify(pc.red((err as Error).message)));
+          notify('Próximo…');
+          playNext();
           return;
         case 'q':
         case 'escape':
@@ -285,8 +302,9 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       }),
       ...(room
         ? [
-            room.on('activity', (activity) => notify(activityText(activity))),
+            room.on('activity', (activity) => notify(activityText(activity), activity.kind === 'queue' ? 5_000 : undefined)),
             room.on('change', () => render()),
+            room.on('linkFailed', (reason) => notify(pc.red(reason), 5_000)),
           ]
         : []),
       ...(room && isGuest

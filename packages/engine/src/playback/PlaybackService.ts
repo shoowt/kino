@@ -11,13 +11,18 @@ import {
   type StreamsResult,
 } from '@kino/shared';
 import type { AddonAggregator } from '../addons/AddonAggregator.js';
-import type { MpvController } from '../mpv/MpvController.js';
+import { needsExtractor, type LinkResolver } from '../links/LinkResolver.js';
+import { LINK_TYPE, linkRequest, PlayQueue } from '../links/PlayQueue.js';
+import { PlayerError, type MpvController } from '../mpv/MpvController.js';
 import type { StreamServer } from '../torrent/StreamServer.js';
 import { TorrentError, trackersFromSources, type TorrentEngine } from '../torrent/TorrentEngine.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
 import { createLogger, errorMessage } from '../util/logger.js';
 
 const log = createLogger('playback');
+
+/** Pausa entre o fim de um vídeo e o próximo da fila; dá tempo de quem está na sala terminar também. */
+const QUEUE_DELAY_MS = 1_500;
 
 export class PlaybackError extends Error {
   constructor(message: string) {
@@ -68,14 +73,22 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
   private nextToken = 1;
   /** Abre os próximos conteúdos pausados (usado pela sala para todos começarem juntos). */
   startPaused = false;
+  /** Links que tocam depois do conteúdo atual. */
+  readonly queue = new PlayQueue();
+  private advanceTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly addons: AddonAggregator,
     private readonly torrents: TorrentEngine,
     private readonly streamServer: StreamServer,
     private readonly player: MpvController,
+    private readonly links: LinkResolver,
   ) {
     super();
+    this.player.on('ended', () => this.scheduleNext());
+    this.queue.on('added', () => {
+      if (this.context && this.player.getState().status === 'ended') this.scheduleNext();
+    });
     this.player.on('exited', () => {
       this.context = null;
       this.emit('request', null);
@@ -84,6 +97,17 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
 
   get current(): PlayRequest | null {
     return this.context?.request ?? null;
+  }
+
+  /** O vídeo acabou: segue para a fila, se ninguém voltar o vídeo ou escolher outra coisa antes. */
+  private scheduleNext(): void {
+    if (this.advanceTimer || this.queue.items.length === 0) return;
+    const token = this.context?.token;
+    this.advanceTimer = setTimeout(() => {
+      this.advanceTimer = null;
+      if (token === undefined || !this.isCurrent(token) || this.player.getState().status !== 'ended') return;
+      this.playNext().catch((err: unknown) => log.warn(`Próximo da fila: ${errorMessage(err)}`));
+    }, QUEUE_DELAY_MS);
   }
 
   async play(request: PlayRequest): Promise<void> {
@@ -97,8 +121,13 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       this.player.setPreparing(true);
       this.emit('request', request);
 
-      const metaPromise = this.addons.getMeta(request.type, request.metaId).catch(() => null);
+      const isLink = request.type === LINK_TYPE;
+      const metaPromise = isLink ? null : this.addons.getMeta(request.type, request.metaId).catch(() => null);
       const source = await this.resolveSource(request.stream, videoId, token);
+      if (source.kind === 'youtube' || (isLink && needsExtractor(source.url))) {
+        if (!this.links.installed) this.status('installing-links', videoId, null);
+        await this.links.ensure();
+      }
       const meta = await metaPromise;
       if (!this.isCurrent(token)) return;
       context.meta = meta;
@@ -116,10 +145,11 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       if (!this.isCurrent(token)) return;
       this.status('started', videoId, null);
 
-      if (request.fetchSubtitles !== false) await this.loadSubtitles(request, source, token);
+      if (request.fetchSubtitles !== false && !isLink) await this.loadSubtitles(request, source, token);
     } catch (err) {
       if (!this.isCurrent(token)) return;
-      const message = errorMessage(err);
+      const blocked = request.type === LINK_TYPE && err instanceof PlayerError ? ' O site pode ter bloqueado esta conexão.' : '';
+      const message = `${errorMessage(err)}${blocked}`;
       log.error(`Falha ao reproduzir ${videoId}: ${message}`);
       // O erro é exibido pelo evento `playback.status`; sem mídia aberta, a barra do player some.
       if (!this.player.isRunning) this.player.setMedia(null);
@@ -130,18 +160,24 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     }
   }
 
-  /** Indica se há próximo episódio para o conteúdo atual. */
+  /** Indica se há um link na fila ou um próximo episódio. */
   hasNext(): boolean {
+    if (this.queue.items.length > 0) return true;
     const ctx = this.context;
     if (!ctx?.meta) return false;
     return findNextVideo(ctx.meta.videos, ctx.request.videoId) !== null;
   }
 
   /**
-   * Reproduz o próximo episódio. Escolhe o stream com o mesmo `bingeGroup` do atual;
+   * Reproduz o próximo link da fila ou, sem fila, o próximo episódio. Para o episódio, escolhe o stream com o mesmo `bingeGroup` do atual;
    * na falta, o primeiro do mesmo addon; por fim, o primeiro disponível.
    */
   async playNext(): Promise<boolean> {
+    const item = this.queue.shift();
+    if (item) {
+      await this.play(linkRequest(item));
+      return true;
+    }
     const ctx = this.context;
     if (!ctx) return false;
     const meta = ctx.meta ?? (await this.addons.getMeta(ctx.request.type, ctx.request.metaId));

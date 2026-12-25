@@ -1,5 +1,6 @@
 import type { PlayRequest } from '@kino/shared';
 import type { default as HyperDHT, NoiseSocket } from 'hyperdht';
+import type { QueueItem } from '../links/PlayQueue.js';
 import type { MpvController } from '../mpv/MpvController.js';
 import type { PlaybackService } from '../playback/PlaybackService.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
@@ -57,6 +58,9 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
   readonly role = 'guest';
   /** Conteúdo atual da sala. */
   media: PlayRequest | null = null;
+  /** Fila de links da sala. */
+  queue: readonly QueueItem[] = [];
+  private hostHasLinks = false;
 
   private readonly local: LocalPlayer;
   private readonly timers: NodeJS.Timeout[];
@@ -124,6 +128,17 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
   /** Pede ao anfitrião o próximo episódio. */
   next(): void {
     this.control({ next: true });
+  }
+
+  /** Pede ao anfitrião para pôr um link na fila. A resposta vem por `activity` ou `linkFailed`. */
+  addLink(url: string): void {
+    if (!this.connection) throw new RoomError('Sem conexão com a sala agora.');
+    if (!this.hostHasLinks) throw new RoomError('Quem criou a sala precisa atualizar o KINO para usar links.');
+    this.send({ t: 'link', url });
+  }
+
+  removeLink(id: string): void {
+    this.send({ t: 'unlink', id });
   }
 
   /** Reabre o conteúdo da sala depois de fechar o player ou de uma falha. */
@@ -201,6 +216,7 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
           connection.destroy();
         } else if (message.t === 'welcome') {
           welcomed = true;
+          this.hostHasLinks = message.links;
           clearTimeout(timer);
           this.connection = connection;
           this.lastControl = 0;
@@ -260,6 +276,13 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
         return;
       case 'activity':
         this.emit('activity', message.activity);
+        return;
+      case 'queue':
+        this.queue = message.items;
+        this.emit('queue');
+        return;
+      case 'linkFailed':
+        this.emit('linkFailed', message.reason);
         return;
       case 'bye':
         void this.shutdown('Quem criou a sala encerrou a sessão.');

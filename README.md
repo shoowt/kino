@@ -6,7 +6,7 @@ Filmes e séries no terminal, com os addons do Stremio. A navegação (catálogo
 
 ```
 packages/shared   Tipos do protocolo de addons do Stremio e do player
-packages/engine   Motor: addons, torrent com servidor HTTP Range, controle do mpv via IPC, salas, amigos
+packages/engine   Motor: addons, torrent com servidor HTTP Range, controle do mpv via IPC, salas, amigos, fila de links
 apps/cli          Comando `kino`
 ```
 
@@ -89,6 +89,7 @@ kino catalogos                    # catálogos de todos os addons; abrir com: ki
 kino sala                         # assistir junto (criar ou entrar em uma sala)
 kino entrar ABCDE-23456           # entrar na sala de alguém
 kino amigos                       # amigos: ver quem está online e chamar para assistir
+kino play https://...              # assistir um vídeo de um site
 kino addons                       # gerenciar addons
 kino addons add <url>             # instalar (manifest.json ou stremio://)
 kino addons remove <n|url|nome>   # remover
@@ -107,7 +108,8 @@ Em terminal interativo as listas abrem um menu. Use `↑↓` e `enter` para esco
 | m | mudo |
 | a / s | trocar faixa de áudio / legenda |
 | f | tela cheia no mpv |
-| n | próximo episódio (mesma fonte/`bingeGroup` quando possível) |
+| n | próximo da fila ou próximo episódio (mesma fonte/`bingeGroup` quando possível) |
+| u | adicionar um link à fila (colar direto também funciona) |
 | q / esc | parar e voltar |
 
 ## Assistir junto
@@ -126,6 +128,22 @@ Bom saber:
 - A conexão é direta entre os computadores e criptografada, sem servidor do KINO. Os participantes podem ver o IP uns dos outros, e redes muito restritas (algumas de empresa ou de celular) podem impedir a conexão.
 - O link da fonte escolhida é enviado aos convidados. Se o seu addon usa um serviço pago (debrid), esse link pode conter a sua chave: passe o código só para quem você confia.
 - Fontes de addons que rodam no seu próprio computador (`127.0.0.1`) não abrem para os convidados.
+
+## Links e fila
+
+Além de filmes e séries, dá para ver vídeos de sites, sozinho ou com a sala:
+
+- **Na sala**, qualquer pessoa cola o link direto na tela, ou aperta `u` e cola. Ele entra na fila de todos. Se nada estiver tocando na tela da sala, começa na hora.
+- **Durante um vídeo**, é igual: o link entra na fila e toca quando o atual acabar. `n` pula para o próximo.
+- **Sozinho**, use **Abrir link** no menu ou `kino play <link>`.
+
+Bom saber:
+
+- O vídeo não é baixado antes: cada pessoa assiste direto do site, com a própria internet, em até 1080p.
+- Na primeira vez, o KINO baixa o [yt-dlp](https://github.com/yt-dlp/yt-dlp), que entende os sites, e o mantém atualizado.
+- Um link de playlist põe até 50 vídeos na fila. Links diretos de arquivos (`.mp4`, `.m3u8`) também funcionam.
+- Alguns sites bloqueiam: o YouTube pode pedir para confirmar que você não é um robô, e vídeos privados ou que exigem login não abrem.
+- Links da sua rede de casa não podem ir para a sala.
 
 ## Amigos
 
