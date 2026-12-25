@@ -15,7 +15,8 @@ import { errorLine, isInteractive } from './ui/term.js';
 const HELP = `${pc.bold('KINO')} — filmes e séries no terminal com addons do Stremio
 
 ${pc.bold('Uso')}
-  kino                               menu interativo
+  kino                               abrir a janela do KINO
+  kino terminal                      menu interativo, aqui no terminal
   kino popular  [filmes|series]      populares          ${pc.dim('(aliases: populares, pop)')}
   kino rated    [filmes|series]      mais bem avaliados ${pc.dim('(aliases: avaliados, top)')}
   kino new      [filmes|series]      lançamentos        ${pc.dim('(aliases: lancamentos, novos)')}
@@ -100,7 +101,7 @@ async function run(ctx: Ctx, command: string | undefined, args: string[], values
   const limit = positiveInt(values.limit, 'limit') ?? (ctx.flags.list || ctx.flags.json || !isInteractive ? 20 : 100);
   const typeFromFlag = parseType(values.type);
 
-  if (command === undefined) {
+  if (command === undefined || command === 'terminal' || command === 'menu') {
     if (!isInteractive) {
       console.log(HELP);
       return;

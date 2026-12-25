@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   INITIAL_PLAYER_STATE,
   type MediaTrack,
@@ -54,12 +55,17 @@ export interface MpvControllerOptions {
   mpvPath: string | null;
   extraArgs: string[];
   fullscreen: boolean;
+  /** Janela do aplicativo em que o vídeo aparece; `null` = janela própria do mpv. */
+  window: (() => string) | null;
   preferredSubtitleLangs: string[];
   telemetryIntervalMs: number;
   compat: CompatMode;
   /** yt-dlp do KINO, com que o mpv abre páginas de vídeo, e o Node que ele usa. */
   extractor: { program: string; runtime: string };
 }
+
+/** No Windows, traz o vídeo para a frente da camada em que o aplicativo desenha. */
+const RAISE_SCRIPT = fileURLToPath(new URL('../../assets/raise.lua', import.meta.url));
 
 /** Gravar o relatório de falha do sistema pode atrasar o fim do processo. */
 const CRASH_EXIT_TIMEOUT_MS = 20_000;
@@ -399,13 +405,18 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
     const socketPath = createSocketPath();
     this.socketPath = socketPath;
 
+    const window = this.options.window?.() ?? null;
     const args = [
       '--idle=yes',
       `--input-ipc-server=${socketPath}`,
       '--keep-open=yes',
       '--no-terminal',
       '--title=${?media-title:${media-title}}${!media-title:KINO}',
-      '--osc=yes',
+      // Dentro do aplicativo, os controles e o teclado são dele.
+      ...(window
+        ? [`--wid=${window}`, '--osc=no', '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-cursor=no']
+        : ['--osc=yes']),
+      ...(window && process.platform === 'win32' ? [`--script=${RAISE_SCRIPT}`, `--script-opts-append=kino_window=${window}`] : []),
       '--hr-seek=yes',
       '--cache=yes',
       '--demuxer-max-bytes=200MiB',
@@ -420,7 +431,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
       '--sub-auto=fuzzy',
       `--slang=${this.options.preferredSubtitleLangs.join(',')}`,
       ...(this.options.compat.enabled ? compatArgs() : []),
-      ...(this.options.fullscreen ? ['--fs'] : []),
+      ...(this.options.fullscreen && !window ? ['--fs'] : []),
       ...this.options.extraArgs,
     ];
 

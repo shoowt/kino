@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * Inicializador do KINO. Na primeira execução instala as dependências, compila, cria o comando
- * `kino` e oferece instalar o mpv. Depois de atualizar o código, prepara o que mudou. Em seguida abre o app.
+ * `kino` e oferece instalar o mpv. Depois de atualizar o código, prepara o que mudou. Em seguida abre a janela
+ * do KINO ou, com um subcomando como `kino terminal`, o KINO no próprio terminal.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,11 +16,20 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAMP = path.join(ROOT, 'node_modules', '.kino-setup.json');
 const LOG = path.join(ROOT, 'kino-setup.log');
 const ENTRY = path.join(ROOT, 'apps', 'cli', 'dist', 'index.js');
-const PACKAGES = ['packages/shared', 'packages/engine', 'apps/cli'];
+const APP = path.join(ROOT, 'apps', 'app');
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron');
+/** Tempo em que uma janela que não consegue abrir já teria fechado. */
+const APP_START_MS = 2_500;
+const PACKAGES = ['packages/shared', 'packages/engine', 'apps/cli', 'apps/app'];
 const WINDOWS = process.platform === 'win32';
 const INTERACTIVE = process.stdin.isTTY === true;
 /** Opções do próprio inicializador, usadas pelos instaladores e por `kino atualizar`. */
 const PREPARE_ONLY = process.argv[2] === '--preparar';
+/** `kino` sozinho abre a janela; sem tela, como por SSH, fica no terminal. */
+const HAS_SCREEN = process.platform === 'linux' ? Boolean(process.env.DISPLAY) : !process.env.SSH_CONNECTION;
+const OPEN_APP = process.argv[2] === 'app' || (process.argv.length === 2 && HAS_SCREEN);
+/** Quem abriu o KINO inteiro, e não um comando direto como `kino popular`, pode responder perguntas. */
+const BROWSING = process.argv.length === 2 || (process.argv.length === 3 && ['app', 'terminal', 'menu'].includes(process.argv[2]));
 const UPDATE = ['atualizar', 'update'].includes(process.argv[2]);
 
 const say = (text) => process.stderr.write(`${text}\n`);
@@ -41,7 +51,7 @@ function sources() {
     ...fs
       .readdirSync(path.join(ROOT, dir, 'src'), { recursive: true })
       .map((file) => `${dir}/src/${String(file).replaceAll('\\', '/')}`)
-      .filter((file) => file.endsWith('.ts'))
+      .filter((file) => /\.c?ts$/.test(file))
       .sort(),
   ]);
 }
@@ -170,6 +180,66 @@ async function ensureMpv() {
   say(`! Para assistir, instale o mpv: ${last ?? 'https://mpv.io/installation'}`);
 }
 
+/** O Electron, que desenha a janela, só é baixado por quem a usa. */
+function ensureElectron() {
+  const read = (...file) => {
+    try {
+      return fs.readFileSync(path.join(ELECTRON, ...file), 'utf8').trim();
+    } catch {
+      return null;
+    }
+  };
+  const wanted = JSON.parse(read('package.json') ?? '{}').version;
+  if (read('dist', 'version')?.replace(/^v/, '') === wanted && read('path.txt')) return;
+  say('Baixando a janela do KINO, uns 150 MB. É só na primeira vez.');
+  const result = spawnSync(process.execPath, [path.join(ELECTRON, 'install.js')], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  fs.appendFileSync(LOG, `\n> electron ${wanted}\n${result.stdout ?? ''}${result.stderr ?? ''}\n`);
+  if (result.status !== 0) fail(`Não foi possível baixar a janela. Verifique a internet e tente de novo, ou use: kino terminal\n  Detalhes em ${LOG}`);
+}
+
+/**
+ * Alguns Linux, como o Ubuntu 24.04, não deixam um programa comum criar a área isolada do Chromium.
+ * O próprio Electron traz um auxiliar para isso, que precisa pertencer ao administrador.
+ */
+async function ensureSandbox() {
+  if (process.platform !== 'linux') return true;
+  const setting = (name) => {
+    try {
+      return fs.readFileSync(`/proc/sys/${name}`, 'utf8').trim();
+    } catch {
+      return null;
+    }
+  };
+  if (setting('kernel/apparmor_restrict_unprivileged_userns') !== '1' && setting('kernel/unprivileged_userns_clone') !== '0') return true;
+  const helper = path.join(ELECTRON, 'dist', 'chrome-sandbox');
+  const ready = () => {
+    const { uid, mode } = fs.statSync(helper);
+    return uid === 0 && (mode & 0o4000) !== 0;
+  };
+  if (ready()) return true;
+  if (!INTERACTIVE || !hasProgram('sudo')) return false;
+  if (/^n/i.test(await ask('Para abrir a janela, este Linux pede uma autorização de administrador, uma vez só. Autorizar agora? (S/n) '))) return false;
+  spawnSync('sudo', ['chown', 'root:root', helper], { stdio: 'inherit' });
+  spawnSync('sudo', ['chmod', '4755', helper], { stdio: 'inherit' });
+  return ready();
+}
+
+/** Abre a janela e devolve o terminal. Retorna `false` se ela fechou com erro logo ao abrir. */
+async function openApp() {
+  const env = { ...process.env, KINO_NODE: process.execPath };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const program = path.join(ELECTRON, 'dist', fs.readFileSync(path.join(ELECTRON, 'path.txt'), 'utf8').trim());
+  const log = fs.openSync(LOG, 'a');
+  const child = spawn(program, [APP], { cwd: ROOT, env, detached: true, stdio: ['ignore', log, log] });
+  const failed = await new Promise((resolve) => {
+    child.once('error', () => resolve(true));
+    child.once('exit', (code) => resolve(code !== 0));
+    setTimeout(() => resolve(false), APP_START_MS);
+  });
+  child.unref();
+  return !failed;
+}
+
 /** Baixa a versão mais nova com o mesmo instalador da primeira vez, que também prepara o que mudou. */
 function update() {
   const env = { ...process.env, KINO_DIR: ROOT };
@@ -183,7 +253,7 @@ async function prepare() {
   const done = readStamp();
   const deps = hash(['package-lock.json', 'package.json', ...PACKAGES.map((dir) => `${dir}/package.json`)]);
   const code = hash(['tsconfig.base.json', ...sources()]);
-  if (done.deps === deps && done.code === code && fs.existsSync(ENTRY)) return null;
+  if (done.deps === deps && done.code === code && fs.existsSync(ENTRY) && fs.existsSync(path.join(APP, 'dist', 'main', 'main.js'))) return null;
 
   const first = !done.deps;
   fs.writeFileSync(LOG, '');
@@ -212,8 +282,7 @@ if (major < 20 || (major === 20 && minor < 10)) {
 }
 if (UPDATE) update();
 const done = await prepare();
-// Num comando direto, como `kino popular`, não interrompe com perguntas.
-if (done || PREPARE_ONLY || process.argv.length === 2) await ensureMpv();
+if (done || PREPARE_ONLY || BROWSING) await ensureMpv();
 if (done) say(done);
 if (PREPARE_ONLY) {
   if (!done) {
@@ -223,5 +292,11 @@ if (PREPARE_ONLY) {
   }
   process.exit(0);
 }
-if (done && INTERACTIVE && process.argv.length === 2) await ask('Aperte enter para abrir o KINO.');
+if (OPEN_APP) {
+  ensureElectron();
+  if ((await ensureSandbox()) && (await openApp())) process.exit(0);
+  say(`✖ A janela do KINO não abriu. Detalhes em ${LOG}\n  O KINO também funciona no terminal: kino terminal`);
+  process.exit(1);
+}
+if (done && INTERACTIVE && BROWSING) await ask('Aperte enter para abrir o KINO.');
 await import(pathToFileURL(ENTRY).href);

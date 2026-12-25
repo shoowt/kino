@@ -1,8 +1,9 @@
 /**
  * Página aberta no navegador: o player oficial do YouTube, controlado pelo KINO.
  * Recebe comandos por EventSource e devolve o estado por POST, sempre neste computador.
+ * Com `inApp`, a página está dentro do aplicativo: começa sem o clique inicial.
  */
-export function playerPage(nonce: string): string {
+export function playerPage(nonce: string, inApp: boolean): string {
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -22,7 +23,7 @@ export function playerPage(nonce: string): string {
   [hidden] { display: none !important; }
 </style>
 </head>
-<body>
+<body${inApp ? ' data-app' : ''}>
 <div id="stage" hidden><div id="player"></div></div>
 <div id="message"><p id="title">KINO</p><p id="text">Conectando…</p><button id="start" hidden>Começar</button></div>
 <script nonce="${nonce}">${CLIENT}</script>
@@ -33,6 +34,7 @@ export function playerPage(nonce: string): string {
 const CLIENT = String.raw`
 'use strict';
 const PLAYING = 1, PAUSED = 2, BUFFERING = 3, ENDED = 0;
+const inApp = 'app' in document.body.dataset;
 const el = (id) => document.getElementById(id);
 const now = () => performance.now();
 let yt = null;          // player do YouTube, depois de pronto
@@ -125,7 +127,7 @@ window.onYouTubeIframeAPIReady = () => {
 function fail(code) {
   if (!cur || phase === 'failed') return;
   phase = 'failed';
-  show('Não foi possível tocar', 'Volte ao terminal do KINO para continuar.');
+  show('Não foi possível tocar', inApp ? 'Escolha outro vídeo para continuar.' : 'Volte ao terminal do KINO para continuar.');
   report({ type: 'error', code });
 }
 function onState(value) {
@@ -184,7 +186,7 @@ function pause() {
 const commands = {
   load(m) {
     cur = m; wantPaused = m.paused; events = [];
-    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) {
+    if (!inApp && navigator.userActivation && !navigator.userActivation.hasBeenActive) {
       phase = 'gate';
       show(m.title, 'Clique para começar. Depois, dá para controlar pelo terminal ou por aqui.', true);
       report();
@@ -212,7 +214,7 @@ const commands = {
   stop() {
     cur = null; phase = 'idle';
     if (yt) yt.stopVideo();
-    show('KINO', 'Deixe esta aba aberta: o próximo vídeo do YouTube toca aqui.');
+    show('KINO', inApp ? '' : 'Deixe esta aba aberta: o próximo vídeo do YouTube toca aqui.');
   },
   bye() { leave('O KINO foi fechado. Pode fechar esta aba.'); window.close(); },
   replaced() { leave('O KINO está aberto em outra aba.'); },

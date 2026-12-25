@@ -1,0 +1,18 @@
+{
+  "name": "@kino/app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KINO com janela própria: catálogo, player, sala e amigos sobre o mesmo motor do terminal.",
+  "type": "module",
+  "main": "./dist/main/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.ui.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@kino/engine": "0.1.0",
+    "@kino/shared": "0.1.0",
+    "electron": "^45.8.2"
+  }
+}

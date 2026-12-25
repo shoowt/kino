@@ -113,7 +113,10 @@ export class LinkResolver {
   private readonly stateFile: string;
   private pending: Promise<void> | null = null;
 
-  constructor(dataDir: string) {
+  constructor(
+    dataDir: string,
+    private readonly nodePath: string = process.execPath,
+  ) {
     const dir = path.join(dataDir, 'bin');
     this.program = process.platform === 'win32' ? path.join(dir, 'yt-dlp', 'yt-dlp.exe') : path.join(dir, 'yt-dlp');
     this.stateFile = path.join(dir, 'yt-dlp.json');
@@ -135,7 +138,7 @@ export class LinkResolver {
 
   /** O YouTube exige rodar JavaScript: usa o mesmo Node do KINO. */
   get runtime(): string {
-    return `node:${process.execPath}`;
+    return `node:${this.nodePath}`;
   }
 
   /** Garante o yt-dlp instalado e recente. Sem internet para atualizar, segue com o que já existe. */

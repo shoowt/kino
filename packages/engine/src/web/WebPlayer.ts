@@ -77,7 +77,7 @@ export class WebPlayer extends TypedEmitter<PlayerEvents> {
   private report: Report | null = null;
   private reportedAt = 0;
 
-  constructor(private readonly options: { browser: string | null }) {
+  constructor(private readonly options: { browser: string | null; openPage: ((url: string) => void) | null }) {
     super();
   }
 
@@ -157,7 +157,8 @@ export class WebPlayer extends TypedEmitter<PlayerEvents> {
         if (this.tab) this.sendLoad(current);
         else if (Date.now() - this.openedBrowserAt > REOPEN_MS) {
           this.openedBrowserAt = Date.now();
-          if (this.options.browser !== '0') openBrowser(this.url, this.options.browser);
+          if (this.options.openPage) this.options.openPage(this.url);
+          else if (this.options.browser !== '0') openBrowser(this.url, this.options.browser);
         }
       });
     } catch (err) {
@@ -325,7 +326,7 @@ export class WebPlayer extends TypedEmitter<PlayerEvents> {
       'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}' https://www.youtube.com; style-src 'nonce-${nonce}'; frame-src https://www.youtube.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
       'X-Content-Type-Options': 'nosniff',
     });
-    res.end(playerPage(nonce));
+    res.end(playerPage(nonce, this.options.openPage !== null));
   }
 
   private attach(res: http.ServerResponse): void {

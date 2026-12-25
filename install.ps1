@@ -33,7 +33,7 @@
       Expand-Archive "$temp\kino.zip" $temp
       New-Item -ItemType Directory -Force $dir | Out-Null
       # Ao atualizar, tira o codigo anterior para nao misturar versoes.
-      foreach ($old in 'apps\cli\src', 'packages\engine\src', 'packages\shared\src') {
+      foreach ($old in 'apps\cli\src', 'apps\app\src', 'apps\app\ui', 'packages\engine\src', 'packages\shared\src') {
         if (Test-Path (Join-Path $dir $old)) { Remove-Item (Join-Path $dir $old) -Recurse -Force }
       }
       Copy-Item "$temp\kino-main\*" $dir -Recurse -Force

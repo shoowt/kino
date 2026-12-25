@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>KINO</title>
+<link rel="stylesheet" href="kino.css">
+</head>
+<body>
+<header class="top">
+  <button class="brand" data-do="home" aria-label="KINO, início">KINO</button>
+  <form class="find" role="search" data-form="find">
+    <label class="sr" for="q">Buscar filme ou série, ou colar um link</label>
+    <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Busque um filme ou série, ou cole um link">
+  </form>
+  <button class="quiet" data-do="addons">Addons</button>
+  <button class="quiet" data-do="friends">Amigos<span id="requests" hidden></span></button>
+</header>
+<div class="invites" id="invites" role="alert"></div>
+<main id="view" tabindex="-1"></main>
+<footer class="row" id="row" aria-label="Sua fileira"></footer>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

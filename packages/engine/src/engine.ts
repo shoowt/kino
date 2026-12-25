@@ -22,7 +22,7 @@ const log = createLogger('engine');
 
 /**
  * Composição dos serviços locais do KINO.
- * É a fachada consumida pela CLI.
+ * É a fachada consumida pelo aplicativo e pela CLI.
  */
 export class KinoEngine {
   readonly config: EngineConfig;
@@ -50,17 +50,18 @@ export class KinoEngine {
       idleTimeoutMs: this.config.torrentIdleTimeoutMs,
     });
     this.streamServer = new StreamServer(this.torrents, { host: this.config.streamHost, port: this.config.streamPort });
-    this.links = new LinkResolver(this.config.dataDir);
+    this.links = new LinkResolver(this.config.dataDir, this.config.nodePath);
     const mpv = new MpvController({
       mpvPath: this.config.mpvPath,
       extraArgs: this.config.mpvExtraArgs,
       fullscreen: this.config.mpvFullscreen,
+      window: this.config.mpvWindow,
       preferredSubtitleLangs: this.config.preferredSubtitleLangs,
       telemetryIntervalMs: this.config.telemetryIntervalMs,
       compat: new CompatMode(path.join(this.config.dataDir, 'mpv-compat.json'), this.config.mpvCompat),
       extractor: this.links,
     });
-    this.player = new Player(mpv, new WebPlayer({ browser: this.config.browser }));
+    this.player = new Player(mpv, new WebPlayer({ browser: this.config.browser, openPage: this.config.openPage }));
     this.playback = new PlaybackService(this.addons, this.torrents, this.streamServer, this.player, this.links);
     this.friends = new FriendService({ dataDir: this.config.dataDir, bootstrap: this.config.roomBootstrap });
   }

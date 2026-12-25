@@ -7,14 +7,15 @@
   "workspaces": [
     "packages/shared",
     "packages/engine",
-    "apps/cli"
+    "apps/cli",
+    "apps/app"
   ],
   "engines": {
     "node": ">=20.10"
   },
   "scripts": {
-    "build": "npm run build -w @kino/shared && npm run build -w @kino/engine && npm run build -w @kino/cli",
-    "typecheck": "npm run typecheck -w @kino/shared && npm run typecheck -w @kino/engine && npm run typecheck -w @kino/cli",
+    "build": "npm run build -w @kino/shared && npm run build -w @kino/engine && npm run build -w @kino/cli && npm run build -w @kino/app",
+    "typecheck": "npm run typecheck -w @kino/shared && npm run typecheck -w @kino/engine && npm run typecheck -w @kino/cli && npm run typecheck -w @kino/app",
     "kino": "node scripts/launch.mjs",
     "clean": "npm run clean --workspaces --if-present"
   },

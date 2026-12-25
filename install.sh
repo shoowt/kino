@@ -32,7 +32,7 @@ main() {
       wget -q -O "$pack" "$repo/archive/refs/heads/main.tar.gz"
     fi || { rm -f "$pack"; fail "Não foi possível baixar o KINO. Verifique a internet."; }
     # Ao atualizar, tira o código anterior para não misturar versões.
-    rm -rf "$dir/apps/cli/src" "$dir/packages/engine/src" "$dir/packages/shared/src"
+    rm -rf "$dir/apps/cli/src" "$dir/apps/app/src" "$dir/apps/app/ui" "$dir/packages/engine/src" "$dir/packages/shared/src"
     tar -xzf "$pack" -C "$dir" --strip-components=1 || { rm -f "$pack"; fail "Não foi possível extrair o KINO."; }
     rm -f "$pack"
   fi

@@ -1,0 +1,173 @@
+import type { PlayerView, World } from '../api.js';
+import { runShortcut, shortcut, type Shortcut } from './keys.js';
+import { $, call, clock, esc, listen, message, toaster } from './lib.js';
+
+const IDLE_MS = 2_600;
+/** Espera para saber se o clique é duplo, que abre a tela cheia. */
+const DOUBLE_CLICK_MS = 230;
+
+const seek = $<HTMLInputElement>('#seek')!;
+const volume = $<HTMLInputElement>('#volume')!;
+const tracks = $('#tracks')!;
+const openTracks = $('#open-tracks')!;
+const say = toaster($('#notice')!);
+
+let world: World = await call('world');
+let player: PlayerView | null = null;
+let dragging = false;
+let idleTimer = 0;
+let clickTimer = 0;
+
+const isMini = (): boolean => innerHeight < 160;
+const run = (action: Promise<unknown>): void => void action.catch((err: unknown) => say(message(err)));
+
+function wake(): void {
+  document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(() => {
+    if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
+  }, IDLE_MS);
+}
+
+function closeTracks(): void {
+  tracks.hidden = true;
+  openTracks.setAttribute('aria-expanded', 'false');
+}
+
+function paintTime(position: number): void {
+  const duration = player?.duration ?? 0;
+  $('#time')!.textContent = duration ? `${clock(position)} de ${clock(duration)}` : clock(position);
+  const at = duration ? (position / duration) * 100 : 0;
+  seek.style.setProperty('--at', `${at}%`);
+  seek.style.setProperty('--loaded', `${duration ? Math.min(100, at + ((player?.ahead ?? 0) / duration) * 100) : 0}%`);
+}
+
+let paintedTracks = '';
+function paintTracks(): void {
+  if (!player) return;
+  const { audio, subtitles, audioId, subtitleId } = player;
+  const button = (kind: string, id: number | null, label: string, on: boolean): string =>
+    `<button data-${kind}="${id ?? ''}" aria-pressed="${on}">${esc(label)}</button>`;
+  const html = `<section><h2>Áudio</h2>${audio.map((t) => button('audio', t.id, t.label, t.id === audioId)).join('') || '<p class="muted">Sem opções</p>'}</section>
+    <section><h2>Legendas</h2>${button('sub', null, 'Sem legenda', subtitleId === null)}${subtitles.map((t) => button('sub', t.id, t.label, t.id === subtitleId)).join('')}</section>`;
+  if (html === paintedTracks) return;
+  paintedTracks = html;
+  tracks.innerHTML = html;
+}
+
+function paint(): void {
+  document.body.classList.toggle('mini', isMini());
+  $('#full')!.textContent = world.fullscreen ? 'Sair da tela cheia' : 'Tela cheia';
+  $<HTMLButtonElement>('#next')!.disabled = !world.hasNext;
+  const waiting = world.room?.waitingFor ?? [];
+  const center = $('#center')!;
+  const text =
+    world.room && !world.room.connected
+      ? 'Reconectando à sala'
+      : waiting.length > 0
+        ? `Esperando ${waiting.join(' e ')} carregar. Aperte play para começar sem esperar.`
+        : player?.status === 'buffering' || player?.status === 'loading'
+          ? 'Carregando'
+          : player?.status === 'ended'
+            ? world.hasNext
+              ? 'Fim. Aperte Próximo para continuar.'
+              : 'Fim'
+            : '';
+  center.hidden = text === '';
+  center.textContent = text;
+  if (!player) return;
+  $('#toggle')!.textContent = player.paused || player.status === 'ended' ? 'Continuar' : 'Pausar';
+  $('#mute')!.textContent = player.muted ? 'Sem som' : 'Volume';
+  if (document.activeElement !== volume || !volume.matches(':active')) volume.value = String(player.volume);
+  volume.style.setProperty('--at', `${(Number(volume.value) / 130) * 100}%`);
+  if (!dragging) {
+    seek.max = String(player.duration ?? 1);
+    seek.value = String(player.position);
+    paintTime(player.position);
+  }
+  seek.disabled = !player.duration;
+  paintTracks();
+  if (player.status !== 'playing') document.body.classList.remove('idle');
+}
+
+listen({
+  world: (next) => {
+    world = next;
+    paint();
+  },
+  player: (next) => {
+    const started = next.status === 'playing' && player?.status !== 'playing';
+    player = next;
+    paint();
+    if (started) wake();
+  },
+  // Fora da tela cheia, quem mostra os avisos é a janela principal.
+  notice: (text) => {
+    if (world.fullscreen) say(text);
+  },
+});
+
+document.addEventListener('mousemove', wake);
+document.documentElement.addEventListener('mouseleave', () => {
+  if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
+});
+$('#tap')!.addEventListener('click', () => {
+  if (isMini()) {
+    run(call('openStage'));
+    return;
+  }
+  if (!tracks.hidden) {
+    closeTracks();
+    return;
+  }
+  if (clickTimer) {
+    clearTimeout(clickTimer);
+    clickTimer = 0;
+    run(runShortcut('fullscreen', world, player));
+    return;
+  }
+  clickTimer = window.setTimeout(() => {
+    clickTimer = 0;
+    run(runShortcut('toggle', world, player));
+  }, DOUBLE_CLICK_MS);
+});
+document.addEventListener('click', (event) => {
+  const button = (event.target as Element).closest('button');
+  if (!button) return;
+  const { key, audio, sub } = button.dataset;
+  if (key) run(runShortcut(key as Shortcut, world, player));
+  else if (audio) run(call('command', { type: 'selectAudio', trackId: Number(audio) }));
+  else if (sub !== undefined) run(call('command', { type: 'selectSubtitle', trackId: sub === '' ? null : Number(sub) }));
+  else if (button === openTracks) {
+    tracks.hidden = !tracks.hidden;
+    openTracks.setAttribute('aria-expanded', String(!tracks.hidden));
+    wake();
+  }
+});
+seek.addEventListener('input', () => {
+  dragging = true;
+  paintTime(Number(seek.value));
+});
+seek.addEventListener('change', () => {
+  const position = Number(seek.value);
+  dragging = false;
+  if (player) player = { ...player, position };
+  run(call('command', { type: 'seek', position }));
+  wake();
+});
+volume.addEventListener('input', () => {
+  volume.style.setProperty('--at', `${(Number(volume.value) / 130) * 100}%`);
+  run(call('command', { type: 'setVolume', volume: Number(volume.value) }));
+});
+document.addEventListener('keydown', (event) => {
+  const name = shortcut(event);
+  if (!name) return;
+  if (name === 'leave-fullscreen' && !tracks.hidden) {
+    closeTracks();
+    return;
+  }
+  event.preventDefault();
+  run(runShortcut(name, world, player));
+});
+addEventListener('resize', paint);
+paint();
