@@ -18,6 +18,16 @@ let dragging = false;
 let idleTimer = 0;
 let clickTimer = 0;
 
+/** Troca o ícone e o nome de um botão. */
+function setButton(id: string, icon: string, label: string, key: string): void {
+  const button = $(`#${id}`)!;
+  if (button.getAttribute('aria-label') === label && button.dataset.icon === icon) return;
+  button.dataset.icon = icon;
+  button.querySelector('use')!.setAttribute('href', `#i-${icon}`);
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = `${label} (${key})`;
+}
+
 const isMini = (): boolean => innerHeight < 160;
 const run = (action: Promise<unknown>): void => void action.catch((err: unknown) => say(message(err)));
 
@@ -36,7 +46,7 @@ function closeTracks(): void {
 
 function paintTime(position: number): void {
   const duration = player?.duration ?? 0;
-  $('#time')!.textContent = duration ? `${clock(position)} de ${clock(duration)}` : clock(position);
+  $('#time')!.textContent = duration ? `${clock(position)} / ${clock(duration)}` : clock(position);
   const at = duration ? (position / duration) * 100 : 0;
   seek.style.setProperty('--at', `${at}%`);
   seek.style.setProperty('--loaded', `${duration ? Math.min(100, at + ((player?.ahead ?? 0) / duration) * 100) : 0}%`);
@@ -57,8 +67,8 @@ function paintTracks(): void {
 
 function paint(): void {
   document.body.classList.toggle('mini', isMini());
-  $('#full')!.textContent = world.fullscreen ? 'Sair da tela cheia' : 'Tela cheia';
-  $<HTMLButtonElement>('#next')!.disabled = !world.hasNext;
+  setButton('full', world.fullscreen ? 'window' : 'full', world.fullscreen ? 'Sair da tela cheia' : 'Tela cheia', 'F');
+  $('#next')!.hidden = !world.hasNext;
   const waiting = world.room?.waitingFor ?? [];
   const center = $('#center')!;
   const text =
@@ -76,8 +86,10 @@ function paint(): void {
   center.hidden = text === '';
   center.textContent = text;
   if (!player) return;
-  $('#toggle')!.textContent = player.paused || player.status === 'ended' ? 'Continuar' : 'Pausar';
-  $('#mute')!.textContent = player.muted ? 'Sem som' : 'Volume';
+  const stopped = player.paused || player.status === 'ended';
+  setButton('toggle', stopped ? 'play' : 'pause', stopped ? 'Continuar' : 'Pausar', 'espaço');
+  const silent = player.muted || player.volume === 0;
+  setButton('mute', silent ? 'muted' : player.volume < 50 ? 'low' : 'loud', player.muted ? 'Ligar o som' : 'Tirar o som', 'M');
   if (document.activeElement !== volume || !volume.matches(':active')) volume.value = String(player.volume);
   volume.style.setProperty('--at', `${(Number(volume.value) / 130) * 100}%`);
   if (!dragging) {
@@ -143,6 +155,19 @@ document.addEventListener('click', (event) => {
     openTracks.setAttribute('aria-expanded', String(!tracks.hidden));
     wake();
   }
+});
+const peek = $('#peek')!;
+seek.addEventListener('mousemove', (event) => {
+  const duration = player?.duration;
+  if (!duration) return;
+  const { left, width } = seek.getBoundingClientRect();
+  const at = Math.min(1, Math.max(0, (event.clientX - left) / width));
+  peek.hidden = false;
+  peek.textContent = clock(at * duration);
+  peek.style.left = `${Math.min(width - 30, Math.max(30, at * width))}px`;
+});
+seek.addEventListener('mouseleave', () => {
+  peek.hidden = true;
 });
 seek.addEventListener('input', () => {
   dragging = true;
