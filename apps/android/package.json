@@ -1,0 +1,14 @@
+{
+  "name": "@kino/android",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "description": "KINO para Android: o mesmo motor e a mesma interface, com o mpv dentro do aplicativo.",
+  "scripts": {
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "bundle": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

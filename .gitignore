@@ -5,3 +5,9 @@ dist/
 .DS_Store
 Thumbs.db
 .runtime/
+apps/android/.deps/
+apps/android/.gradle/
+apps/android/**/build/
+apps/android/.cxx/
+apps/android/app/.cxx/
+apps/android/local.properties

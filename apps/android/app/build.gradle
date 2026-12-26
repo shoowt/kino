@@ -1,0 +1,61 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def kino = layout.buildDirectory.dir('kino').get().asFile
+def version = new JsonSlurper().parse(file('../../../package.json')).version
+def parts = version.tokenize('.')*.toInteger()
+// A chave que assina as versões publicadas fica fora do repositório. Sem ela, só a versão de teste é montada.
+def signing = new Properties()
+def signingFile = new File(System.getProperty('user.home'), '.kino-android/signing.properties')
+if (signingFile.exists()) signingFile.withReader('UTF-8') { signing.load(it) }
+
+android {
+    namespace 'io.github.shoowt.kino'
+    compileSdk 34
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        applicationId 'io.github.shoowt.kino'
+        minSdk 26
+        targetSdk 34
+        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+        versionName version
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+    }
+    sourceSets.main {
+        assets.srcDir new File(kino, 'assets')
+        jniLibs.srcDir new File(kino, 'jniLibs')
+    }
+    externalNativeBuild { ndkBuild { path file('src/main/cpp/Android.mk') } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // Comprimidas no instalador, as bibliotecas ocupam menos da metade do download.
+    packagingOptions { jniLibs { useLegacyPackaging true; pickFirsts += ['**/*.so'] } }
+    signingConfigs {
+        if (signingFile.exists()) release {
+            storeFile new File(signingFile.parentFile, signing.storeFile)
+            storePassword signing.password
+            keyAlias signing.alias
+            keyPassword signing.password
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+    lint { checkReleaseBuilds false }
+}
+
+tasks.register('bundleKino', Exec) {
+    workingDir rootDir
+    commandLine 'node', 'build.mjs'
+}
+preBuild.dependsOn 'bundleKino'
+tasks.configureEach { if (name.startsWith('configureNdkBuild') || name.startsWith('buildNdkBuild')) dependsOn 'bundleKino' }
