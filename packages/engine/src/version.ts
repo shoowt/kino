@@ -1,5 +1,5 @@
 /** Versão do KINO. As publicadas no GitHub têm o mesmo número, com um `v` na frente. */
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 
 const parts = (version: string): number[] => version.replace(/^v/, '').split('.').map(Number);
 

@@ -1,6 +1,6 @@
 {
   "name": "@kino/engine",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Motor local do KINO: addons do Stremio, streaming de torrent com Range e controle do mpv.",
   "type": "module",
@@ -18,7 +18,7 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
-    "@kino/shared": "0.2.0",
+    "@kino/shared": "0.2.1",
     "hyperdht": "^6.37.0",
     "torrent-stream": "^1.2.1"
   }
