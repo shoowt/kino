@@ -26,6 +26,10 @@ const log = createLogger('playback');
 /** Pausa entre o fim de um vídeo e o próximo da fila; dá tempo de quem está na sala terminar também. */
 const QUEUE_DELAY_MS = 1_500;
 
+/** Com outra fonte para tentar, não vale esperar muito por uma que não responde. */
+const FALLBACK_TIMEOUT_MS = 18_000;
+const MAX_ATTEMPTS = 8;
+
 export class PlaybackError extends Error {
   constructor(message: string) {
     super(message);
@@ -65,6 +69,8 @@ function formatEpisodeLabel(video: MetaVideo | undefined): string | null {
   return name;
 }
 
+const sourceKey = ({ stream }: PlayRequest): string => stream.url ?? `${stream.infoHash}:${stream.fileIdx}`;
+
 /**
  * Orquestra a reprodução: resolve o stream (HTTP direto, torrent ou YouTube),
  * prepara o torrent no servidor local, abre no player certo, carrega legendas dos addons
@@ -77,6 +83,8 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
   startPaused = false;
   /** Links que tocam depois do conteúdo atual. */
   readonly queue = new PlayQueue();
+  /** Fontes que já falharam: ficam fora das próximas tentativas automáticas. */
+  private readonly broken = new Set<string>();
   private advanceTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -112,56 +120,80 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     }, QUEUE_DELAY_MS);
   }
 
-  async play(request: PlayRequest): Promise<void> {
+  /** Abre um conteúdo. Se a fonte falhar, tenta as `alternatives`, em ordem, até uma abrir. */
+  async play(request: PlayRequest, alternatives: PlayRequest[] = []): Promise<void> {
     const token = this.nextToken++;
+    const attempts = [request, ...alternatives.filter((a) => !this.broken.has(sourceKey(a)))].slice(0, MAX_ATTEMPTS);
+    for (const [index, attempt] of attempts.entries()) {
+      const last = index === attempts.length - 1;
+      try {
+        await this.attempt(attempt, token, last ? null : FALLBACK_TIMEOUT_MS, index > 0 ? `Essa fonte não abriu. Tentando outra (${index + 1} de ${attempts.length}).` : null);
+        return;
+      } catch (err) {
+        if (!this.isCurrent(token)) return;
+        const message = errorMessage(err);
+        this.broken.add(sourceKey(attempt));
+        // Se o próprio player não abre, trocar de fonte não adianta.
+        const playerFailed = err instanceof PlayerError && !this.player.isRunning;
+        if (!last && !playerFailed) {
+          log.warn(`Fonte com falha, tentando outra (${attempt.videoId}): ${message}`);
+          continue;
+        }
+        const blocked = attempt.type === LINK_TYPE && !attempt.stream.ytId && err instanceof PlayerError ? ' O site pode ter bloqueado esta conexão.' : '';
+        this.fail(attempt.videoId, `${message}${blocked}`);
+        throw err instanceof PlaybackError ? err : new PlaybackError(`${message}${blocked}`);
+      }
+    }
+  }
+
+  private fail(videoId: string, message: string): void {
+    log.error(`Falha ao reproduzir ${videoId}: ${message}`);
+    // O erro é exibido pelo evento `playback.status`; sem mídia aberta, a barra do player some.
+    if (!this.player.isRunning) this.player.setMedia(null);
+    this.player.setPreparing(false, this.player.isRunning ? message : null);
+    this.status('failed', videoId, message);
+    this.emit('request', null);
+  }
+
+  private async attempt(request: PlayRequest, token: number, timeoutMs: number | null, note: string | null): Promise<void> {
     const context: PlaybackContext = { request, meta: null, token };
     this.context = context;
     const { videoId } = request;
 
-    try {
-      this.status('resolving', videoId, null);
-      this.player.setPreparing(true);
-      this.emit('request', request);
+    this.player.setPreparing(true);
+    this.emit('request', request);
+    this.status('resolving', videoId, note);
 
-      const isLink = request.type === LINK_TYPE;
-      const metaPromise = isLink ? null : this.addons.getMeta(request.type, request.metaId).catch(() => null);
-      const source = await this.resolveSource(request.stream, videoId, token);
-      const inBrowser = source.kind === 'youtube';
-      if (isLink && !inBrowser && needsExtractor(source.url)) {
-        if (!this.links.installed) this.status('installing-links', videoId, null);
-        await this.links.ensure();
-      }
-      const meta = await metaPromise;
-      if (!this.isCurrent(token)) return;
-      context.meta = meta;
+    const isLink = request.type === LINK_TYPE;
+    const metaPromise = isLink ? null : this.addons.getMeta(request.type, request.metaId).catch(() => null);
+    const source = await this.resolveSource(request.stream, videoId, token);
+    const inBrowser = source.kind === 'youtube';
+    if (isLink && !inBrowser && needsExtractor(source.url)) {
+      if (!this.links.installed) this.status('installing-links', videoId, null);
+      await this.links.ensure();
+    }
+    const meta = await metaPromise;
+    if (!this.isCurrent(token)) return;
+    context.meta = meta;
 
-      await this.player.select(inBrowser ? 'web' : 'mpv');
-      if (!this.isCurrent(token)) return;
-      this.player.setMedia(this.buildNowPlaying(request, meta, source));
-      this.status(inBrowser ? 'opening-browser' : 'starting', videoId, this.player.browserUrl);
+    await this.player.select(inBrowser ? 'web' : 'mpv');
+    if (!this.isCurrent(token)) return;
+    this.player.setMedia(this.buildNowPlaying(request, meta, source));
+    this.status(inBrowser ? 'opening-browser' : 'starting', videoId, this.player.browserUrl);
 
-      await this.player.load(source.url, {
-        title: this.buildTitle(request, meta),
-        startTime: request.startTime,
-        headers: source.headers,
-        paused: this.startPaused,
-        timeoutMs: source.kind === 'torrent' ? 180_000 : inBrowser ? undefined : 60_000,
-      });
-      if (!this.isCurrent(token)) return;
-      this.status('started', videoId, null);
+    await this.player.load(source.url, {
+      title: this.buildTitle(request, meta),
+      startTime: request.startTime,
+      headers: source.headers,
+      paused: this.startPaused,
+      timeoutMs: source.kind === 'torrent' ? 180_000 : inBrowser ? undefined : (timeoutMs ?? 60_000),
+    });
+    if (!this.isCurrent(token)) return;
+    this.status('started', videoId, null);
 
-      if (request.fetchSubtitles !== false && !isLink && !inBrowser) await this.loadSubtitles(request, source, token);
-    } catch (err) {
-      if (!this.isCurrent(token)) return;
-      const blocked = request.type === LINK_TYPE && !request.stream.ytId && err instanceof PlayerError ? ' O site pode ter bloqueado esta conexão.' : '';
-      const message = `${errorMessage(err)}${blocked}`;
-      log.error(`Falha ao reproduzir ${videoId}: ${message}`);
-      // O erro é exibido pelo evento `playback.status`; sem mídia aberta, a barra do player some.
-      if (!this.player.isRunning) this.player.setMedia(null);
-      this.player.setPreparing(false, this.player.isRunning ? message : null);
-      this.status('failed', videoId, message);
-      this.emit('request', null);
-      throw err instanceof PlaybackError ? err : new PlaybackError(message);
+    // As legendas não seguram o vídeo nem o derrubam se falharem.
+    if (request.fetchSubtitles !== false && !isLink && !inBrowser) {
+      await this.loadSubtitles(request, source, token).catch((err: unknown) => log.warn(`Legendas: ${errorMessage(err)}`));
     }
   }
 
@@ -191,22 +223,23 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
 
     this.status('resolving', next.id, null);
     const streams = await this.addons.getStreams(ctx.request.type, next.id);
-    const picked = this.pickNextStream(streams, ctx.request);
+    const [picked, ...others] = this.rankNextStreams(streams, ctx.request);
     if (!picked) {
       const message = 'Nenhum stream encontrado para o próximo episódio.';
       this.status('failed', next.id, message);
       throw new PlaybackError(message);
     }
 
-    await this.play({
-      stream: picked.stream,
+    const toRequest = ({ stream, addonId }: { stream: Stream; addonId: string }): PlayRequest => ({
+      stream,
       type: ctx.request.type,
       metaId: ctx.request.metaId,
       videoId: next.id,
       title: meta.name,
-      addonId: picked.addonId,
+      addonId,
       fetchSubtitles: ctx.request.fetchSubtitles,
     });
+    await this.play(toRequest(picked), others.map(toRequest));
     return true;
   }
 
@@ -217,27 +250,18 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     else this.player.setMedia(null);
   }
 
-  private pickNextStream(result: StreamsResult, previous: PlayRequest): { stream: Stream; addonId: string } | null {
-    const playable = result.groups.flatMap((g) =>
-      g.streams
-        .filter((s) => {
-          const kind = getStreamSourceKind(s);
-          return kind !== null && kind !== 'external';
-        })
-        .map((stream) => ({ stream, addonId: g.addonId })),
-    );
-    if (playable.length === 0) return null;
-
+  /** Fontes do próximo episódio, da mais parecida com a atual para a menos. */
+  private rankNextStreams(result: StreamsResult, previous: PlayRequest): Array<{ stream: Stream; addonId: string }> {
     const bingeGroup = previous.stream.behaviorHints?.bingeGroup;
-    if (bingeGroup) {
-      const same = playable.find((p) => p.stream.behaviorHints?.bingeGroup === bingeGroup);
-      if (same) return same;
-    }
-    if (previous.addonId) {
-      const sameAddon = playable.find((p) => p.addonId === previous.addonId);
-      if (sameAddon) return sameAddon;
-    }
-    return playable[0] ?? null;
+    const rank = (p: { stream: Stream; addonId: string }): number =>
+      bingeGroup && p.stream.behaviorHints?.bingeGroup === bingeGroup ? 0 : p.addonId === previous.addonId ? 1 : 2;
+    return result.groups
+      .flatMap((g) => g.streams.map((stream) => ({ stream, addonId: g.addonId })))
+      .filter(({ stream }) => {
+        const kind = getStreamSourceKind(stream);
+        return kind !== null && kind !== 'external';
+      })
+      .sort((a, b) => rank(a) - rank(b));
   }
 
   private async resolveSource(stream: Stream, videoId: string, token: number): Promise<ResolvedSource> {

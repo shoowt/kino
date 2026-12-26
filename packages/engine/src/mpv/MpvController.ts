@@ -156,6 +156,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
   private exit: Promise<void> = Promise.resolve();
   private recovery: Promise<void> | null = null;
 
+  private defaultUserAgent = 'libmpv';
   private emitTimer: NodeJS.Timeout | null = null;
   private lastEmitAt = 0;
   private shuttingDown = false;
@@ -247,7 +248,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
     await ipc.setProperty('start', options.startTime && options.startTime > 0 ? `${options.startTime}` : 'none');
     await ipc.setProperty('force-media-title', options.title ?? '');
     await ipc.setProperty('http-header-fields', headerFields);
-    if (userAgent) await ipc.setProperty('user-agent', userAgent);
+    await ipc.setProperty('user-agent', userAgent ?? this.defaultUserAgent);
     await ipc.setProperty('pause', options.paused === true);
 
     const loaded = this.waitForFileLoaded(ipc, options.timeoutMs ?? 120_000);
@@ -264,9 +265,12 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
       this.scheduleEmit(true);
     } catch (err) {
       loaded.cancel();
-      this.loading = false;
-      this.lastError = errorMessage(err);
-      this.scheduleEmit(true);
+      // Parado ou trocado por outro conteúdo: o estado já não é deste.
+      if (this.current?.options === options) {
+        this.loading = false;
+        this.lastError = errorMessage(err);
+        this.scheduleEmit(true);
+      }
       throw err instanceof PlayerError ? err : new PlayerError(errorMessage(err));
     }
   }
@@ -418,6 +422,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
         : ['--osc=yes']),
       ...(window && process.platform === 'win32' ? [`--script=${RAISE_SCRIPT}`, `--script-opts-append=kino_window=${window}`] : []),
       '--hr-seek=yes',
+      '--hwdec=auto-safe',
       '--cache=yes',
       '--demuxer-max-bytes=200MiB',
       '--demuxer-max-back-bytes=100MiB',
@@ -473,6 +478,8 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
     });
 
     for (const name of OBSERVED_PROPERTIES) await ipc.observeProperty(name);
+    const agent = await ipc.getProperty('user-agent').catch(() => null);
+    if (typeof agent === 'string' && agent) this.defaultUserAgent = agent;
     log.info('mpv conectado via IPC.');
     return ipc;
   }
@@ -561,6 +568,8 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
         else if (event.event === 'end-file' && started && event.reason === 'error') {
           const detail = typeof event.file_error === 'string' ? event.file_error : 'erro desconhecido';
           finish(new PlayerError(`mpv não conseguiu abrir a mídia: ${detail}.`));
+        } else if (event.event === 'end-file' && started && event.reason === 'stop') {
+          finish(new PlayerError('A abertura foi cancelada.'));
         }
       };
       const onClose = (): void => finish(new MpvConnectionError('mpv encerrou durante o carregamento.'));
