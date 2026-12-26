@@ -3,8 +3,9 @@ import { loadAddons } from './addons.js';
 import { reloadHome, search } from './home.js';
 import { runShortcut, shortcut } from './keys.js';
 import { $, call, listen } from './lib.js';
-import { paintInvites, paintRow } from './people.js';
+import { paintInvites, paintParty, paintRow } from './people.js';
 import { addLink, dim } from './room.js';
+import { followShare, onShareChange, onSignal, onSound, onSounds, placeScreen, shareKey, watching } from './share.js';
 import { actions, attempt, fitSigns, forms, go, isLink, live, place, render, say, screens } from './shell.js';
 import { reloadSources } from './title.js';
 
@@ -31,11 +32,14 @@ function follow(): void {
 }
 
 function update(): void {
-  document.body.classList.toggle('full', live.world.fullscreen && live.world.stage !== null);
+  followShare();
+  document.body.classList.toggle('full', live.world.fullscreen && (live.world.stage !== null || watching()));
   if (live.world.fullscreen && live.world.stage && place.screen !== 'room') go('room');
   screens[place.screen].update?.();
   paintRow();
+  paintParty();
   paintInvites();
+  placeScreen();
   dim();
   trackVideo();
 }
@@ -55,18 +59,26 @@ listen({
     dim();
   },
   notice: (text) => {
-    if (!live.world.fullscreen) say(text);
+    // Com o vídeo do mpv na tela, o aviso aparece sobre ele.
+    const { stage, fullscreen } = live.world;
+    const overVideo = place.screen === 'room' && stage?.phase === 'started' && !stage.inPage;
+    if (!fullscreen && !overVideo) say(text);
   },
   openStage: () => {
     go('room');
     update();
   },
+  sounds: onSounds,
+  sound: onSound,
+  signal: (signal) => void onSignal(signal),
   addons: () => {
     void loadAddons();
     reloadHome();
     reloadSources();
   },
 });
+
+onShareChange(update);
 
 document.addEventListener('click', (event) => {
   const button = (event.target as Element).closest<HTMLElement>('[data-do]');
@@ -99,6 +111,10 @@ document.addEventListener('paste', (event) => {
   update();
 });
 document.addEventListener('keydown', (event) => {
+  if (place.screen === 'room' && watching() && !event.ctrlKey && !event.altKey && !event.metaKey && !(event.target as Element).closest('input[type=text], input:not([type])') && shareKey(event.key.toLowerCase())) {
+    event.preventDefault();
+    return;
+  }
   if (place.screen !== 'room' || !live.world.stage || document.querySelector('dialog[open]')) return;
   const target = event.target as Element;
   const name = shortcut(event);

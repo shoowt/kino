@@ -1,7 +1,7 @@
 import { BaseWindow, BrowserWindow, nativeTheme, screen, session, shell, WebContentsView, type BaseWindowConstructorOptions } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Box } from '../api.js';
+import type { Box, Pushes } from '../api.js';
 
 const WINDOWS = process.platform === 'win32';
 /** No macOS o mpv não desenha na janela de outro programa: ele abre a própria. */
@@ -97,6 +97,16 @@ export class Windows {
 
   push(name: string, data: unknown): void {
     for (const window of [this.main, this.controls]) if (!window.isDestroyed()) window.webContents.send('push', name, data);
+  }
+
+  /** Só a janela principal precisa do que passa muitas vezes por segundo, como o som. */
+  pushToMain<K extends keyof Pushes>(name: K, data: Pushes[K]): void {
+    if (!this.main.isDestroyed()) this.main.webContents.send('push', name, data);
+  }
+
+  /** As janelas do KINO, para não aparecerem entre as que podem ser transmitidas. */
+  sourceIds(): Set<string> {
+    return new Set([this.main, this.video, this.controls].map((window) => window.getMediaSourceId()));
   }
 
   /** Identificador da janela do vídeo, no formato do `--wid` do mpv. */

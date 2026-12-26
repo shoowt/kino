@@ -8,6 +8,8 @@ export interface TitleCard {
   type: string;
   name: string;
   poster: string | null;
+  /** A imagem não é um cartaz em pé: aparece inteira, sem corte. */
+  logo: boolean;
   background: string | null;
   text: string;
   year: string;
@@ -77,6 +79,7 @@ export interface AddonView {
 export interface FriendView {
   key: string;
   name: string;
+  avatar: string | null;
   /** Final do código, para conferir quem é. */
   tail: string;
   status: 'friend' | 'sent' | 'received';
@@ -95,13 +98,40 @@ export interface Stage {
   message: string | null;
 }
 
+/** Uma tela ou janela que pode ser transmitida. */
+export interface ShareSource {
+  id: string;
+  kind: 'screen' | 'window';
+  name: string;
+  image: string | null;
+  icon: string | null;
+}
+
+/** Um programa que está usando o som do computador. */
+export interface SoundApp {
+  key: string;
+  name: string;
+  icon: string | null;
+  /** Volume agora, de 0 a 1; `null` se o sistema não informa. */
+  level: number | null;
+  active: boolean;
+  /** Não dá para separar este programa de outro que está desligado. */
+  blocked: boolean;
+}
+
+export interface Sounds {
+  apps: SoundApp[];
+  error: string | null;
+  ready: boolean;
+}
+
 export interface World {
   ready: boolean;
-  room: (Pick<RoomView, 'code' | 'role' | 'people' | 'waitingFor' | 'connected'> & { canReopen: boolean }) | null;
+  room: (Pick<RoomView, 'code' | 'role' | 'people' | 'waitingFor' | 'connected' | 'selfId' | 'share' | 'canShare'> & { canReopen: boolean }) | null;
   queue: QueueItem[];
   stage: Stage | null;
   hasNext: boolean;
-  friends: { name: string | null; visible: boolean; list: FriendView[]; invites: FriendInvite[] };
+  friends: { name: string | null; avatar: string | null; visible: boolean; list: FriendView[]; invites: FriendInvite[] };
   suggestedName: string;
   fullscreen: boolean;
 }
@@ -156,6 +186,8 @@ export interface Api {
   /** Onde o vídeo aparece na janela; `null` esconde. */
   place(box: Box | null): void;
   openStage(): void;
+  /** Traz o teclado para a janela principal; a camada sobre o vídeo não o recebe. */
+  focus(): void;
 
   /** Põe um link na fila; se nada estiver tocando, ele começa. Retorna o aviso a mostrar, se houver. */
   addLink(url: string): Promise<string | null>;
@@ -168,7 +200,20 @@ export interface Api {
   call(friend: string): Promise<void>;
   answer(friend: string, join: boolean): Promise<void>;
 
+  shareSources(kind: ShareSource['kind']): Promise<ShareSource[]>;
+  /** Define o que a próxima captura da interface vai receber. */
+  pickSource(id: string): void;
+  startShare(title: string): Promise<void>;
+  stopShare(): void;
+  signal(to: string, data: string): void;
+  /** Liga ou desliga a lista de programas com som, que chega por `sounds`. */
+  listenSounds(on: boolean): void;
+  /** Só o som destes programas entra na transmissão. */
+  chooseSounds(keys: string[]): void;
+
   setName(name: string): Promise<void>;
+  /** `avatar`: foto pequena embutida, `cor:<matiz>` ou `null` para a cor automática. */
+  setProfile(name: string, avatar: string | null): Promise<void>;
   setVisible(visible: boolean): Promise<void>;
   friendCode(): Promise<string>;
   addFriend(code: string): Promise<string>;
@@ -189,6 +234,10 @@ export interface Pushes {
   /** Aviso curto na tela. */
   notice: string;
   openStage: null;
+  sounds: Sounds;
+  /** 10 ms do som escolhido. */
+  sound: Uint8Array;
+  signal: { from: string; data: string };
   addons: null;
 }
 

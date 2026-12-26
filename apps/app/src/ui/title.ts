@@ -60,7 +60,9 @@ async function loadSources(current: Open): Promise<void> {
     if (open !== current || request !== sourcesRequest) return;
     current.sources = list;
     current.errors = errors;
-    current.source = list.find((s) => s.playable)?.id ?? '';
+    // 4K pesa e costuma demorar: só começa por ele quem escolher.
+    const playable = list.filter((s) => s.playable);
+    current.source = (playable.find((s) => s.quality.includes('1080')) ?? playable[0])?.id ?? '';
   } catch (err) {
     if (open !== current || request !== sourcesRequest) return;
     current.sources = [];
@@ -138,9 +140,8 @@ screens.title = {
     const people = page?.cast.length
       ? `Com ${page.cast.slice(0, 5).join(', ')}.${page.director.length ? ` Direção de ${page.director.slice(0, 3).join(' e ')}.` : ''}`
       : '';
-    view.innerHTML = `<article class="film"><button class="quiet" data-do="back" style="margin-left:-10px">Voltar ao catálogo</button>
+    view.innerHTML = `<article class="film">${image(art).replace('<img', '<img class="still"').replace('class="still" class="broken"', 'class="still broken"')}<button class="quiet" data-do="back" style="margin-left:-10px">Voltar ao catálogo</button>
       <h1 class="sign">${esc(film.name)}</h1><p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join('')}</p><div class="sheet"><div>
-        ${image(art).replace('<img', '<img class="still"')}
         <p class="text">${esc(film.text)}</p><p class="people">${esc(people)}</p>${open.error ? `<p class="wait">${esc(open.error)}</p>` : ''}
         ${episodes(open)}
       </div><aside class="side"><button class="main" data-do="play" ${open.source && !guest ? '' : 'disabled'}>${what}${room && room.people.length > 1 ? ' com a sala' : ''}</button>

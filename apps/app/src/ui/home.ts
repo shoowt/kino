@@ -3,7 +3,7 @@ import { $, call, esc, message } from './lib.js';
 import { actions, genre, go, image, isLink, place, poster, render, screens, tint, view } from './shell.js';
 import { openTitle } from './title.js';
 
-const TYPES: Record<string, string> = { movie: 'Filmes', series: 'Séries', anime: 'Animes', channel: 'Canais', tv: 'TV' };
+const TYPES: Record<string, string> = { movie: 'Filmes', series: 'Séries', anime: 'Animes', channel: 'Canais', channels: 'Canais', tv: 'TV' };
 /** Mais listas que isso vão para um menu, para não encher a linha. */
 const MAX_TABS = 4;
 const SEARCH_DELAY_MS = 350;

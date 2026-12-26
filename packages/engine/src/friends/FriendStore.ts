@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanName } from '../room/protocol.js';
+import { cleanAvatar, cleanName } from '../room/protocol.js';
 import { createLogger, errorMessage } from '../util/logger.js';
 
 const log = createLogger('friends');
@@ -16,6 +16,7 @@ export interface FriendRecord {
   /** Chave pública em hexadecimal. */
   key: string;
   name: string | null;
+  avatar: string | null;
   status: FriendStatus;
 }
 
@@ -24,6 +25,8 @@ interface FriendFile {
   /** Semente da chave deste usuário: quem a tiver se passa por ele. */
   seed: string;
   name: string;
+  /** Foto ou cor de perfil. */
+  avatar: string | null;
   visible: boolean;
   people: FriendRecord[];
 }
@@ -38,10 +41,11 @@ function parse(raw: string): FriendFile {
     version: 1,
     seed: data.seed,
     name: cleanName(data.name),
+    avatar: cleanAvatar(data.avatar),
     visible: data.visible !== false,
     people: people
       .filter((p) => typeof p?.key === 'string' && /^[\da-f]{64}$/.test(p.key) && STATUSES.includes(p.status))
-      .map((p) => ({ key: p.key, name: typeof p.name === 'string' ? cleanName(p.name) : null, status: p.status })),
+      .map((p) => ({ key: p.key, name: typeof p.name === 'string' ? cleanName(p.name) : null, avatar: cleanAvatar(p.avatar), status: p.status })),
   };
 }
 
@@ -58,7 +62,7 @@ export class FriendStore {
     this.reload();
   }
 
-  get identity(): Pick<FriendFile, 'seed' | 'name' | 'visible'> | null {
+  get identity(): Pick<FriendFile, 'seed' | 'name' | 'avatar' | 'visible'> | null {
     return this.data;
   }
 
@@ -86,10 +90,11 @@ export class FriendStore {
     }
   }
 
-  /** Cria a identidade ou, se já existir, só troca o nome. */
-  setName(name: string): void {
+  /** Cria a identidade ou, se já existir, só troca o nome e, se vier, a foto. */
+  setProfile(name: string, avatar?: string | null): void {
     this.reload();
-    this.save({ ...(this.data ?? { version: 1, seed: randomBytes(32).toString('hex'), visible: true, people: [] }), name: cleanName(name) });
+    const data = this.data ?? { version: 1 as const, seed: randomBytes(32).toString('hex'), avatar: null, visible: true, people: [] };
+    this.save({ ...data, name: cleanName(name), avatar: avatar === undefined ? data.avatar : cleanAvatar(avatar) });
   }
 
   setVisible(visible: boolean): void {
@@ -97,13 +102,13 @@ export class FriendStore {
     if (this.data) this.save({ ...this.data, visible });
   }
 
-  /** Adiciona ou altera uma pessoa. O nome atual é mantido se não vier outro. */
-  set(key: string, status: FriendStatus, name?: string): void {
+  /** Adiciona ou altera uma pessoa. O nome e a foto atuais são mantidos se não vierem outros. */
+  set(key: string, status: FriendStatus, name?: string, avatar?: string | null): void {
     this.reload();
     if (!this.data) return;
     const previous = this.get(key);
-    const next: FriendRecord = { key, status, name: name ?? previous?.name ?? null };
-    if (previous && previous.status === next.status && previous.name === next.name) return;
+    const next: FriendRecord = { key, status, name: name ?? previous?.name ?? null, avatar: avatar === undefined ? (previous?.avatar ?? null) : avatar };
+    if (previous && previous.status === next.status && previous.name === next.name && previous.avatar === next.avatar) return;
     const people = previous ? this.data.people.map((p) => (p.key === key ? next : p)) : [...this.data.people, next];
     this.save({ ...this.data, people });
   }

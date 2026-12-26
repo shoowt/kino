@@ -75,7 +75,9 @@ export async function openTitle(ctx: Ctx, type: string, id: string, options: Ope
   const meta = await loadMeta(ctx, type, id);
   const header = metaHeaderLines(meta);
 
-  const videos = sortVideos(meta.videos ?? []);
+  // Num canal ao vivo, os vídeos são a programação: quem toca é o próprio canal.
+  const live = meta.type !== 'series' && Boolean(meta.behaviorHints?.defaultVideoId);
+  const videos = live ? [] : sortVideos(meta.videos ?? []);
   const isSeries = meta.type === 'series' || videos.length > 1;
   if (!isSeries) {
     await chooseStream(ctx, meta, meta.behaviorHints?.defaultVideoId ?? meta.id, 'Fontes', header);

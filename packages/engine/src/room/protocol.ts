@@ -13,9 +13,20 @@ export class RoomError extends Error {
 export type Readiness = 'idle' | 'loading' | 'buffering' | 'ready' | 'failed';
 
 export interface RoomPerson {
+  /** Identifica a pessoa dentro da sala; vazio se quem criou a sala usa uma versão antiga. */
+  id: string;
   name: string;
+  /** Foto ou cor de perfil; ver `cleanAvatar`. */
+  avatar?: string | null;
   isHost: boolean;
   status: Readiness;
+}
+
+/** Transmissão de tela em andamento. */
+export interface RoomShare {
+  /** `id` de quem transmite. */
+  by: string;
+  title: string;
 }
 
 /** Retrato da sala para a interface. */
@@ -27,10 +38,15 @@ export interface RoomView {
   waitingFor: string[];
   /** Só para convidados: `false` enquanto tenta reconectar. */
   connected: boolean;
+  /** `id` desta pessoa na sala. */
+  selfId: string;
+  share: RoomShare | null;
+  /** `false` se quem criou a sala usa uma versão sem transmissão de tela. */
+  canShare: boolean;
 }
 
 export interface RoomActivity {
-  kind: 'join' | 'leave' | 'pause' | 'play' | 'seek' | 'next' | 'queue';
+  kind: 'join' | 'leave' | 'pause' | 'play' | 'seek' | 'next' | 'queue' | 'share';
   name: string;
   position: number | null;
   /** O que entrou na fila. */
@@ -48,15 +64,22 @@ export type RoomEvents = {
   queue: [];
   /** Um link enviado por este convidado não pôde entrar na fila. */
   linkFailed: [string];
+  /** Mensagem da transmissão de tela, vinda de outra pessoa da sala. */
+  signal: [{ from: string; data: string }];
 };
 
 export type GuestMessage =
-  | { t: 'hello'; version: number; name: string; proof: string }
+  | { t: 'hello'; version: number; name: string; avatar?: string | null; proof: string }
+  /** O perfil mudou com a sala aberta. */
+  | { t: 'profile'; name: string; avatar: string | null }
   | { t: 'ping'; at: number }
   | { t: 'status'; media: number; status: Readiness }
   | { t: 'control'; id: number; paused?: boolean; seek?: number; next?: boolean }
   | { t: 'link'; url: string }
-  | { t: 'unlink'; id: string };
+  | { t: 'unlink'; id: string }
+  /** Começa a transmitir a tela; sem `title`, para. */
+  | { t: 'share'; title: string | null }
+  | { t: 'signal'; to: string; data: string };
 
 export interface SyncMessage {
   t: 'sync';
@@ -69,8 +92,10 @@ export interface SyncMessage {
 }
 
 export type HostMessage =
-  /** `links`: esta versão do anfitrião tem a fila de links. */
-  | { t: 'welcome'; links: boolean }
+  /** `links`: esta versão do anfitrião tem a fila de links. `id`: quem é este convidado; só vem de versões com transmissão de tela. */
+  | { t: 'welcome'; links: boolean; id: string }
+  | { t: 'share'; share: RoomShare | null }
+  | { t: 'signal'; from: string; data: string }
   | { t: 'queue'; items: QueueItem[] }
   | { t: 'linkFailed'; reason: string }
   | { t: 'refused'; reason: 'version' | 'full' }
@@ -89,7 +114,7 @@ export type HostMessage =
 type Raw = Record<string, unknown>;
 
 const READINESS: readonly string[] = ['idle', 'loading', 'buffering', 'ready', 'failed'];
-const ACTIVITY: readonly string[] = ['join', 'leave', 'pause', 'play', 'seek', 'next', 'queue'];
+const ACTIVITY: readonly string[] = ['join', 'leave', 'pause', 'play', 'seek', 'next', 'queue', 'share'];
 
 function isRaw(value: unknown): value is Raw {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -103,6 +128,20 @@ export function cleanText(value: unknown, max: number): string | undefined {
 
 export function cleanName(value: unknown): string {
   return cleanText(value, 24) ?? 'Alguém';
+}
+
+/** As mensagens que combinam a conexão da transmissão passam sem interpretação, só com limite de tamanho. */
+const MAX_SIGNAL = 64_000;
+const isSignal = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_SIGNAL;
+const cleanId = (value: unknown): string => (typeof value === 'string' && /^[a-z\d]{1,12}$/.test(value) ? value : '');
+
+/** Espaço para uma foto pequena: a lista de pessoas viaja inteira a cada mudança. */
+export const MAX_AVATAR = 12_000;
+
+/** Aceita só `cor:<matiz>` ou uma foto WebP ou JPEG embutida, que a janela usa direto no estilo. */
+export function cleanAvatar(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > MAX_AVATAR) return null;
+  return /^cor:\d{1,3}$/.test(value) || /^data:image\/(?:webp|jpeg);base64,[\w+/]+={0,2}$/.test(value) ? value : null;
 }
 
 function finite(value: unknown, min: number, max: number): number | undefined {
@@ -193,7 +232,9 @@ export function parseGuestMessage(raw: unknown): GuestMessage | null {
   switch (raw.t) {
     case 'hello':
       if (typeof raw.version !== 'number' || typeof raw.proof !== 'string') return null;
-      return { t: 'hello', version: raw.version, name: cleanName(raw.name), proof: raw.proof };
+      return { t: 'hello', version: raw.version, name: cleanName(raw.name), avatar: cleanAvatar(raw.avatar), proof: raw.proof };
+    case 'profile':
+      return { t: 'profile', name: cleanName(raw.name), avatar: cleanAvatar(raw.avatar) };
     case 'ping': {
       const at = finite(raw.at, 0, Number.MAX_SAFE_INTEGER);
       return at === undefined ? null : { t: 'ping', at };
@@ -220,6 +261,10 @@ export function parseGuestMessage(raw: unknown): GuestMessage | null {
     }
     case 'unlink':
       return typeof raw.id === 'string' ? { t: 'unlink', id: raw.id } : null;
+    case 'share':
+      return { t: 'share', title: raw.title === null ? null : (cleanText(raw.title, 120) ?? 'Tela') };
+    case 'signal':
+      return isSignal(raw.data) ? { t: 'signal', to: cleanId(raw.to), data: raw.data } : null;
     default:
       return null;
   }
@@ -244,7 +289,13 @@ export function parseHostMessage(raw: unknown): HostMessage | null {
   if (!isRaw(raw)) return null;
   switch (raw.t) {
     case 'welcome':
-      return { t: 'welcome', links: raw.links === true };
+      return { t: 'welcome', links: raw.links === true, id: cleanId(raw.id) };
+    case 'share': {
+      const by = isRaw(raw.share) ? cleanId(raw.share.by) : '';
+      return { t: 'share', share: isRaw(raw.share) && by ? { by, title: cleanText(raw.share.title, 120) ?? 'Tela' } : null };
+    }
+    case 'signal':
+      return isSignal(raw.data) ? { t: 'signal', from: cleanId(raw.from), data: raw.data } : null;
     case 'bye':
       return { t: 'bye' };
     case 'queue':
@@ -263,7 +314,9 @@ export function parseHostMessage(raw: unknown): HostMessage | null {
         people: list(raw.people, 50)
           .filter(isRaw)
           .map((p) => ({
+            id: cleanId(p.id),
             name: cleanName(p.name),
+            avatar: cleanAvatar(p.avatar),
             isHost: p.isHost === true,
             status: READINESS.includes(p.status as string) ? (p.status as Readiness) : 'idle',
           })),

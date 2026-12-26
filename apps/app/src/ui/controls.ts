@@ -10,6 +10,7 @@ const seek = $<HTMLInputElement>('#seek')!;
 const volume = $<HTMLInputElement>('#volume')!;
 const tracks = $('#tracks')!;
 const openTracks = $('#open-tracks')!;
+const panel = $('#panel')!;
 const say = toaster($('#notice')!);
 
 let world: World = await call('world');
@@ -35,7 +36,8 @@ function wake(): void {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = window.setTimeout(() => {
-    if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
+    if (panel.matches(':hover')) wake();
+    else if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
   }, IDLE_MS);
 }
 
@@ -113,13 +115,16 @@ listen({
     paint();
     if (started) wake();
   },
-  // Fora da tela cheia, quem mostra os avisos é a janela principal.
   notice: (text) => {
-    if (world.fullscreen) say(text);
+    if (!isMini()) say(text);
   },
 });
 
 document.addEventListener('mousemove', wake);
+document.addEventListener('pointerdown', () => {
+  wake();
+  void call('focus');
+});
 document.documentElement.addEventListener('mouseleave', () => {
   if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
 });
@@ -173,13 +178,17 @@ seek.addEventListener('input', () => {
   dragging = true;
   paintTime(Number(seek.value));
 });
-seek.addEventListener('change', () => {
+function drop(): void {
+  if (!dragging) return;
   const position = Number(seek.value);
   dragging = false;
   if (player) player = { ...player, position };
   run(call('command', { type: 'seek', position }));
   wake();
-});
+}
+// Soltar no mesmo ponto não gera `change`: sem o segundo evento, a barra ficaria presa.
+seek.addEventListener('change', drop);
+seek.addEventListener('pointerup', () => setTimeout(drop));
 volume.addEventListener('input', () => {
   volume.style.setProperty('--at', `${(Number(volume.value) / 130) * 100}%`);
   run(call('command', { type: 'setVolume', volume: Number(volume.value) }));

@@ -1,18 +1,12 @@
 import type { FriendView } from '../api.js';
 import { $, call, esc, message } from './lib.js';
+import { sharing, watching } from './share.js';
 import { actions, attempt, forms, go, live, place, say, screens, tint, view } from './shell.js';
 
-/* ---------- poltronas ---------- */
+/* ---------- rosto de cada pessoa ---------- */
 
-interface Seat {
-  name?: string;
-  note?: string;
-  classes?: string;
-  call?: string;
-}
-
-/** Cor fixa para cada pessoa. */
-function color(name: string): number {
+/** Cor fixa para quem não escolheu uma. */
+function autoColor(name: string): number {
   let sum = 0;
   for (const char of name) sum = (sum * 31 + char.codePointAt(0)!) % 360;
   return sum;
@@ -20,68 +14,112 @@ function color(name: string): number {
 
 const initial = (name: string): string => [...name.trim()][0]?.toUpperCase() ?? '?';
 
-function seat({ name, note, classes = '', call: key }: Seat): string {
-  const head = name && !classes.includes('empty') ? `<span class="head" style="--p:${color(name)}">${esc(initial(name))}</span>` : '';
-  const text = classes.includes('empty') ? '' : esc((name ?? '').length > 10 ? `${name!.slice(0, 9)}…` : name);
-  const body = `${head}<span class="back">${text}${note ? `<small>${esc(note)}</small>` : ''}</span>`;
-  return key ? `<button class="seat ${classes}" data-do="call" data-arg="${key}" aria-label="Chamar ${esc(name)}">${body}</button>` : `<div class="seat ${classes}" title="${esc(name)}">${body}</div>`;
+/** Foto da pessoa ou a inicial dela na cor escolhida. */
+export function face(name: string, avatar: string | null | undefined, classes = ''): string {
+  if (avatar?.startsWith('data:')) return `<span class="face ${classes}" style="background-image:url('${esc(avatar)}')"></span>`;
+  const hue = avatar?.startsWith('cor:') ? Number(avatar.slice(4)) : autoColor(name);
+  return `<span class="face ${classes}" style="--p:${hue}">${esc(initial(name))}</span>`;
 }
 
-const STATUS: Record<string, string> = { loading: 'carregando', buffering: 'carregando', failed: 'não abriu', idle: '', ready: '' };
-let seated = new Set<string>();
-
-/** Quem está na sala e os amigos que podem ser chamados. */
-export function roomSeats(): string {
-  const { room, friends } = live.world;
-  const people = room?.people ?? [];
-  const names = new Set(people.map((p) => p.name));
-  const seats = people.map((p) => seat({ name: p.name, note: STATUS[p.status], classes: seated.size > 0 && !seated.has(p.name) ? 'come' : '' }));
-  if (!room) seats.push(seat({ name: friends.name ?? 'Você' }));
-  seated = names;
-  const others = friends.list.filter((f) => f.status === 'friend' && f.online && !names.has(f.name)).slice(0, Math.max(0, 8 - people.length));
-  for (const friend of others) {
-    seats.push(seat({ name: friend.name, note: friend.calling ? `chamando ${friend.name}` : `Chamar ${friend.name}`, classes: 'empty', call: friend.calling ? undefined : friend.key }));
-  }
-  return `<div class="seats">${seats.join('')}</div>`;
-}
+/* ---------- rodapé ---------- */
 
 let paintedRow = '';
-/** Rodapé: o que está tocando, os amigos e a sala. */
+/** Miniatura do que está tocando, fora da tela do player. */
 export function paintRow(): void {
   const row = $('#row')!;
-  row.hidden = place.screen === 'room';
-  if (row.hidden) return;
-  const { room, friends, stage } = live.world;
-  const names = new Set(room?.people.map((p) => p.name));
-  const mates = friends.list.filter((f) => f.status === 'friend');
-  const online = mates.filter((f) => f.online);
-  const seats = mates.slice(0, stage ? 3 : 6).map((f) =>
-    names.has(f.name)
-      ? seat({ name: f.name, note: 'na sala' })
-      : f.online
-        ? seat({ name: f.name, note: f.calling ? 'chamando' : 'chamar', call: f.calling ? undefined : f.key })
-        : seat({ name: f.name, note: 'fora', classes: 'away' }),
-  );
-  const others = room ? room.people.length - 1 : 0;
-  const text = room
-    ? others > 0
-      ? `Sala aberta com mais ${others === 1 ? 'uma pessoa' : `${others} pessoas`}`
-      : 'Sala aberta, só você por enquanto'
-    : online.length > 0
-      ? 'Chame um amigo online e a sala abre sozinha.'
-      : mates.length > 0
-        ? 'Nenhum amigo online agora.'
-        : 'Assista junto com quem está longe. Abra uma sala e mande o código.';
-  const player = stage
-    ? `<div class="mini-player"><button class="thumb" data-video="mini" data-do="room" aria-label="Voltar ao player" ${stage.art ? `style="background-image:url('${esc(stage.art)}')"` : ''}></button>
-      <div><b>${esc(stage.title)}</b><button class="quiet" data-do="room">Voltar ao player</button></div></div>`
-    : '';
-  const html = `${player}<div class="seats">${seat({ name: friends.name ?? 'Você' })}${seats.join('')}</div>${stage ? '<p class="say"></p>' : `<p class="say">${text}</p>`}
-    <div class="acts">${room ? '<button class="main" data-do="room">Voltar à sala</button>' : '<button class="quietline" data-do="ask-join">Entrar com código</button><button class="quietline" data-do="open-room">Abrir sala</button>'}</div>`;
+  const { stage } = live.world;
+  if (place.screen !== 'room' && (watching() || sharing())) {
+    row.hidden = false;
+    const html = `<div class="mini-player">${watching() ? '<button class="thumb" id="share-mini" data-do="room" aria-label="Voltar à transmissão"></button>' : ''}<div><b>${watching() ? 'Transmissão de tela na sala' : 'Você está transmitindo sua tela'}</b></div></div>
+      <div class="acts"><button class="quietline" data-do="room">${watching() ? 'Voltar à transmissão' : 'Ver a transmissão'}</button>${sharing() ? '<button class="quiet" data-do="stop-share">Parar transmissão</button>' : ''}</div>`;
+    if (html !== paintedRow) row.innerHTML = paintedRow = html;
+    return;
+  }
+  row.hidden = place.screen === 'room' || !stage;
+  if (row.hidden || !stage) return;
+  const html = `<div class="mini-player"><button class="thumb" data-video="mini" data-do="room" aria-label="Voltar ao player" ${stage.art ? `style="background-image:url('${esc(stage.art)}')"` : ''}></button>
+    <div><b>${esc(stage.title)}</b><span>${esc(stage.subtitle ?? '')}</span></div></div>
+    <div class="acts"><button class="quietline" data-do="room">Voltar ao player</button><button class="quiet" data-do="stop">Parar</button></div>`;
   if (html === paintedRow) return;
   paintedRow = html;
   row.innerHTML = html;
 }
+
+/* ---------- party: sala e amigos, recolhidos no topo ---------- */
+
+const STATUS: Record<string, string> = { loading: 'Carregando', buffering: 'Carregando', failed: 'O vídeo não abriu', idle: '', ready: '' };
+const MAX_FACES = 4;
+const party = $('#party')!;
+const partyButton = $('#party-button')!;
+let paintedParty = '';
+let paintedTop = '';
+
+function person(name: string, avatar: string | null | undefined, note: string, button = ''): string {
+  return `<li>${face(name, avatar)}<div><b>${esc(name)}</b>${note ? `<span>${esc(note)}</span>` : ''}</div>${button}</li>`;
+}
+
+function partyHtml(): string {
+  const { room, friends } = live.world;
+  const names = new Set(room?.people.map((p) => p.name));
+  const mates = friends.list.filter((f) => f.status === 'friend' && !names.has(f.name));
+  const online = mates.filter((f) => f.online);
+  const requests = friends.list.filter((f) => f.status === 'received').length;
+  const top = room
+    ? `<div class="code"><div><span>Código da sala</span><b>${esc(room.code)}</b></div><button class="quietline" data-do="copy-room">Copiar</button></div>
+      <ul>${room.people.map((p) => person(p.name, p.avatar, STATUS[p.status] || (p.isHost ? 'Criou a sala' : ''))).join('')}</ul>
+      <div class="acts">${place.screen === 'room' ? '' : '<button class="main" data-do="room">Voltar à sala</button>'}${room.canShare && !room.share ? '<button class="quietline" data-do="share">Compartilhar tela</button>' : ''}<button class="quietline" data-do="leave">${room.role === 'host' ? 'Fechar a sala' : 'Sair da sala'}</button></div>`
+    : `<h2>Assistir junto</h2><div class="acts"><button class="main" data-do="open-room">Abrir sala</button><button class="quietline" data-do="ask-join">Entrar com código</button></div>`;
+  const call = (f: FriendView): string => `<button class="quietline" data-do="call" data-arg="${f.key}" ${f.calling ? 'disabled' : ''}>${f.calling ? 'Chamando' : 'Chamar'}</button>`;
+  const away = mates.length - online.length;
+  const none = mates.length === 0 ? (names.size > 1 ? '' : 'Adicione amigos para chamar com um clique.') : away > 0 ? `${away} ${away === 1 ? 'amigo' : 'amigos'} offline` : '';
+  return `${top}${online.length > 0 || none ? '<h2>Amigos</h2>' : ''}${online.length > 0 ? `<ul>${online.map((f) => person(f.name, f.avatar, 'Online', call(f))).join('')}</ul>` : ''}
+    ${none ? `<p class="muted">${none}</p>` : ''}
+    <button class="quiet all" data-do="friends">${requests > 0 ? `Ver ${requests === 1 ? 'o pedido' : `os ${requests} pedidos`} de amizade` : 'Adicionar ou ver amigos'}</button>`;
+}
+
+export function openParty(open: boolean): void {
+  party.hidden = !open;
+  partyButton.setAttribute('aria-expanded', String(open));
+  // Na sala, o vídeo abre espaço: a janela dele ficaria por cima do painel.
+  document.body.classList.toggle('party-open', open);
+  if (open) paintParty();
+}
+
+/** Botão no topo, sempre à vista, e o painel, só quando aberto. */
+export function paintParty(): void {
+  const { room, friends } = live.world;
+  const online = friends.list.filter((f) => f.status === 'friend' && f.online).length;
+  const more = (room?.people.length ?? 0) - MAX_FACES;
+  const inside = room
+    ? `<span class="faces">${room.people.slice(0, MAX_FACES).map((p) => face(p.name, p.avatar)).join('')}</span>${more > 0 ? `<span>+${more}</span>` : ''}`
+    : `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.6"/><path d="M2.5 19.5c.4-3.9 3-6 6.5-6s6.1 2.1 6.5 6M15.5 4.7a3.6 3.6 0 0 1 0 6.6M17.8 14c2.2.8 3.5 2.7 3.7 5.5"/></svg>${online > 0 ? `<span>${online}</span>` : ''}`;
+  const me = face(friends.name ?? live.world.suggestedName, friends.avatar);
+  if (inside + me !== paintedTop) {
+    paintedTop = inside + me;
+    $('#party-inside')!.innerHTML = inside;
+    $('#me')!.innerHTML = me;
+    partyButton.title = room ? `Sala com ${room.people.length} ${room.people.length === 1 ? 'pessoa' : 'pessoas'}` : online > 0 ? `${online} online` : 'Amigos e sala';
+  }
+  if (party.hidden) return;
+  const html = partyHtml();
+  if (html !== paintedParty) party.innerHTML = paintedParty = html;
+}
+
+actions.party = () => openParty(party.hidden);
+document.addEventListener('click', (event) => {
+  const target = event.target as Element;
+  if (!party.hidden && target.isConnected && !target.closest('#party, #party-button')) openParty(false);
+});
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape' || party.hidden || document.querySelector('dialog[open]')) return;
+    event.stopPropagation();
+    openParty(false);
+    partyButton.focus();
+  },
+  true,
+);
 
 /* ---------- convites ---------- */
 
@@ -106,7 +144,7 @@ function ask(form: string, title: string, fields: string, button: string): void 
   dialog.innerHTML = `<form data-form="${form}"><h2 id="dialog-title">${title}</h2>${fields}<p class="wrong" role="alert" hidden></p>
     <div class="acts"><button class="main">${button}</button><button type="button" class="quietline" data-do="close-dialog">Cancelar</button></div></form>`;
   dialog.showModal();
-  dialog.querySelector('input')?.select();
+  dialog.querySelector<HTMLInputElement>('input:not([type=file])')?.select();
 }
 
 /** Executa o formulário da janela; a falha aparece nela mesma. */
@@ -150,13 +188,17 @@ actions['open-room'] = async (_arg, button) => {
   }
   (button as HTMLButtonElement).disabled = true;
   say('Abrindo a sala');
-  if (await attempt(() => call('openRoom', live.world.friends.name!))) go('room');
+  if (await attempt(() => call('openRoom', live.world.friends.name!))) {
+    go('room');
+    openParty(true);
+  }
   (button as HTMLButtonElement).disabled = false;
 };
 forms.room = (form) =>
   submit(form, async () => {
     await call('openRoom', givenName(form));
     go('room');
+    openParty(true);
   });
 
 actions.call = async (key) => {
@@ -193,7 +235,7 @@ function friendRow(friend: FriendView): string {
       ? `<button class="main" data-do="accept" data-arg="${friend.key}">Aceitar</button><button class="quiet" data-do="unfriend" data-arg="${friend.key}">Recusar</button>`
       : `${friend.online && !inRoom ? `<button class="quietline" data-do="call" data-arg="${friend.key}" ${friend.calling ? 'disabled' : ''}>${friend.calling ? 'Chamando' : 'Chamar'}</button>` : ''}
          <button class="quiet" data-do="unfriend" data-arg="${friend.key}">${friend.status === 'sent' ? 'Cancelar pedido' : 'Remover'}</button>`;
-  return `<li><span class="head ${friend.online || friend.status === 'received' ? '' : 'away'}" style="--p:${color(friend.name)}">${esc(initial(friend.name))}</span>
+  return `<li>${face(friend.name, friend.avatar, friend.online || friend.status === 'received' ? '' : 'away')}
     <div><b>${esc(friend.name)}</b><span>${esc(status)}</span></div><div class="acts">${buttons}</div></li>`;
 }
 
@@ -223,7 +265,6 @@ screens.friends = {
       <h2>Adicionar alguém</h2><form class="field" data-form="add-friend"><label class="sr" for="friend-code">Código do seu amigo</label><input id="friend-code" name="code" autocomplete="off" spellcheck="false" required placeholder="Cole o código do seu amigo"><button class="main">Adicionar</button></form>
       <h2>Seu código</h2><div class="pair"><p class="mycode">${esc(code)}</p><button class="quietline" data-do="copy-code">Copiar</button></div>
       <p class="muted" style="margin-top:8px">Mande para quem você quer adicionar. Ele é sempre o mesmo.</p>
-      <h2>Seu apelido</h2><form class="field" data-form="nickname"><label class="sr" for="nickname">Seu apelido</label><input id="nickname" name="name" maxlength="24" autocomplete="off" required value="${esc(friends.name)}"><button class="quietline">Salvar</button></form>
       <h2>Aparecer online</h2><p class="muted" id="visible-text"></p><button class="quietline" id="visible" data-do="visible" style="margin-top:12px"></button></section>`;
     this.update!();
   },
@@ -244,7 +285,10 @@ screens.friends = {
   },
 };
 
-actions.friends = () => go('friends');
+actions.friends = () => {
+  openParty(false);
+  go('friends');
+};
 actions['copy-code'] = async () => {
   await call('copy', code);
   say('Código copiado');
@@ -261,12 +305,7 @@ actions.visible = async (_arg, button) => {
   await attempt(() => call('setVisible', !live.world.friends.visible));
   (button as HTMLButtonElement).disabled = false;
 };
-forms.nickname = (form) =>
-  attempt(async () => {
-    const first = !live.world.friends.name;
-    await call('setName', String(new FormData(form).get('name')).trim());
-    if (!first) say('Apelido salvo');
-  });
+forms.nickname = (form) => attempt(() => call('setName', String(new FormData(form).get('name')).trim()));
 forms['add-friend'] = async (form) => {
   const button = form.querySelector('button')!;
   button.disabled = true;
@@ -277,3 +316,87 @@ forms['add-friend'] = async (form) => {
   });
   button.disabled = false;
 };
+
+/* ---------- perfil ---------- */
+
+const COLORS = [25, 60, 95, 150, 200, 250, 300, 345];
+const PHOTO_SIZE = 128;
+/** Folga abaixo do limite do motor, que confere de novo. */
+const MAX_PHOTO = 11_500;
+let picked: string | null = null;
+
+/** Corta a imagem no centro e a reduz até caber: ela viaja direto entre os computadores. */
+async function shrink(file: File): Promise<string> {
+  const image = await createImageBitmap(file).catch(() => null);
+  if (!image) throw new Error('Essa imagem não abriu. Use uma foto JPG, PNG ou WebP.');
+  const side = Math.min(image.width, image.height);
+  const canvas = new OffscreenCanvas(PHOTO_SIZE, PHOTO_SIZE);
+  const context = canvas.getContext('2d')!;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
+  for (const quality of [0.85, 0.7, 0.5, 0.3, 0.1]) {
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/webp', quality })).arrayBuffer());
+    const photo = `data:image/webp;base64,${btoa(String.fromCharCode(...bytes))}`;
+    if (photo.length <= MAX_PHOTO) return photo;
+  }
+  throw new Error('Essa imagem é complexa demais. Tente outra.');
+}
+
+function paintProfile(): void {
+  const name = $<HTMLInputElement>('#profile-name')!.value;
+  $('#profile-face')!.innerHTML = face(name, picked);
+  $('#drop-photo')!.hidden = !picked?.startsWith('data:');
+  for (const swatch of dialog.querySelectorAll<HTMLElement>('.swatch')) swatch.setAttribute('aria-pressed', String(swatch.dataset.arg === picked));
+}
+
+actions.profile = () => {
+  const { friends, suggestedName } = live.world;
+  picked = friends.avatar;
+  ask(
+    'profile',
+    'Seu perfil',
+    `<div class="portrait"><div id="profile-face"></div><div><label class="quietline file">Escolher foto<input type="file" id="photo" class="sr" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label><button type="button" class="quiet" id="drop-photo" data-do="drop-photo">Remover foto</button></div></div>
+    <div class="swatches" role="group" aria-label="Cor">${COLORS.map((hue) => `<button type="button" class="swatch" data-do="pick-color" data-arg="cor:${hue}" style="--p:${hue}" aria-label="Cor ${COLORS.indexOf(hue) + 1}"></button>`).join('')}</div>
+    <label>Nome<input id="profile-name" name="name" maxlength="24" autocomplete="off" required value="${esc(friends.name ?? suggestedName)}"></label>
+    <p>Seus amigos e quem estiver na sala com você veem seu nome e sua foto.</p>`,
+    'Salvar',
+  );
+  paintProfile();
+};
+actions['pick-color'] = (color) => {
+  picked = color;
+  paintProfile();
+};
+actions['drop-photo'] = () => {
+  picked = null;
+  paintProfile();
+};
+dialog.addEventListener('input', (event) => {
+  if ((event.target as Element).id === 'profile-name') paintProfile();
+});
+dialog.addEventListener('change', (event) => {
+  const input = event.target as HTMLInputElement;
+  const file = input.id === 'photo' ? input.files?.[0] : undefined;
+  if (!file) return;
+  const wrong = $('.wrong', dialog)!;
+  void shrink(file).then(
+    (photo) => {
+      if (!input.isConnected) return;
+      wrong.hidden = true;
+      picked = photo;
+      paintProfile();
+    },
+    (err: unknown) => {
+      wrong.textContent = message(err);
+      wrong.hidden = false;
+    },
+  );
+  input.value = '';
+});
+forms.profile = (form) =>
+  submit(form, async () => {
+    const name = String(new FormData(form).get('name')).trim();
+    if (!name) throw new Error('Escreva um nome.');
+    await call('setProfile', name, picked);
+    say('Perfil salvo');
+  });

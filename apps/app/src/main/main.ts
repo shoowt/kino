@@ -9,14 +9,29 @@ import { Windows } from './windows.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' };
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src http: https: blob:; font-src 'self'; base-uri 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src http: https: blob: data:; font-src 'self'; base-uri 'none'; form-action 'none'";
 const STOP_TIMEOUT_MS = 6_000;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'kino', privileges: { standard: true, secure: true } }]);
 // O mpv só desenha na janela de outro programa pelo X11, que também existe nas sessões Wayland.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
+// A placa de vídeo virtual costuma congelar a imagem: os cliques chegam, mas a tela não muda.
+if (process.env.KINO_GPU === '0' || (process.env.KINO_GPU !== '1' && isVirtualLinux())) app.disableHardwareAcceleration();
+// Na transmissão de tela, dois computadores na mesma rede se acham pelo endereço local. Só a sala, que é criptografada, o recebe.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 app.setName('KINO');
 if (process.platform === 'win32') app.setAppUserModelId('kino.app');
+
+function isVirtualLinux(): boolean {
+  if (process.platform !== 'linux') return false;
+  return ['sys_vendor', 'product_name'].some((name) => {
+    try {
+      return /virtualbox|innotek|vmware|qemu|kvm|bochs|parallels|xen|virtual machine/i.test(fs.readFileSync(`/sys/class/dmi/id/${name}`, 'utf8'));
+    } catch {
+      return false;
+    }
+  });
+}
 
 /** Serve só os arquivos da interface. */
 function serveInterface(): void {

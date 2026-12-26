@@ -16,6 +16,7 @@ import {
   type HostMessage,
   type RoomEvents,
   type RoomPerson,
+  type RoomShare,
   type RoomView,
   type SyncMessage,
 } from './protocol.js';
@@ -40,6 +41,7 @@ export interface RoomGuestOptions {
   playback: PlaybackService;
   code: string;
   name: string;
+  avatar: string | null;
   bootstrap: string[] | null;
 }
 
@@ -66,9 +68,12 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
   private readonly timers: NodeJS.Timeout[];
   private readonly unsubscribers: Array<() => void>;
 
+  private profile: { name: string; avatar: string | null };
   private connection: RoomConnection | null = null;
   private people: RoomPerson[] = [];
   private waitingFor: string[] = [];
+  private selfId = '';
+  private share: RoomShare | null = null;
   private mediaId = -1;
   private sync: { message: SyncMessage; receivedAt: number } | null = null;
   private lastControl = 0;
@@ -84,6 +89,7 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
     private readonly hostKey: Buffer,
   ) {
     super();
+    this.profile = { name: cleanName(options.name), avatar: options.avatar };
     this.local = new LocalPlayer(options.player);
     this.unsubscribers = [
       this.local.on('userPause', (paused) => this.control({ paused })),
@@ -122,7 +128,13 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
   }
 
   get view(): RoomView {
-    return { code: this.code, role: 'guest', people: this.people, waitingFor: this.waitingFor, connected: this.connection !== null };
+    return { code: this.code, role: 'guest', people: this.people, waitingFor: this.waitingFor, connected: this.connection !== null, selfId: this.selfId, share: this.share, canShare: this.selfId !== '' };
+  }
+
+  /** Troca o nome e a foto deste convidado, para todos. */
+  setProfile(name: string, avatar: string | null): void {
+    this.profile = { name: cleanName(name), avatar };
+    this.send({ t: 'profile', ...this.profile });
   }
 
   /** Pede ao anfitrião o próximo episódio. */
@@ -135,6 +147,22 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
     if (!this.connection) throw new RoomError('Sem conexão com a sala agora.');
     if (!this.hostHasLinks) throw new RoomError('Quem criou a sala precisa atualizar o KINO para usar links.');
     this.send({ t: 'link', url });
+  }
+
+  /** Pede para transmitir a tela; vale quando `view.share` passar a apontar para esta pessoa. */
+  startShare(title: string): Promise<void> {
+    if (!this.connection) throw new RoomError('Sem conexão com a sala agora.');
+    if (!this.selfId) throw new RoomError('Quem criou a sala precisa atualizar o KINO para você compartilhar a tela.');
+    this.send({ t: 'share', title });
+    return Promise.resolve();
+  }
+
+  stopShare(): void {
+    this.send({ t: 'share', title: null });
+  }
+
+  signal(to: string, data: string): void {
+    this.send({ t: 'signal', to, data });
   }
 
   removeLink(id: string): void {
@@ -196,7 +224,7 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
         const hello: GuestMessage = {
           t: 'hello',
           version: ROOM_PROTOCOL_VERSION,
-          name: cleanName(this.options.name),
+          ...this.profile,
           proof: roomProof(this.authKey, socket.handshakeHash),
         };
         connection.send(hello);
@@ -217,6 +245,7 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
         } else if (message.t === 'welcome') {
           welcomed = true;
           this.hostHasLinks = message.links;
+          this.selfId = message.id;
           clearTimeout(timer);
           this.connection = connection;
           this.lastControl = 0;
@@ -283,6 +312,13 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
         return;
       case 'linkFailed':
         this.emit('linkFailed', message.reason);
+        return;
+      case 'share':
+        this.share = message.share;
+        this.emit('change', this.view);
+        return;
+      case 'signal':
+        this.emit('signal', { from: message.from, data: message.data });
         return;
       case 'bye':
         void this.shutdown('Quem criou a sala encerrou a sessão.');

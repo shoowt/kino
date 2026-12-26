@@ -1,4 +1,4 @@
-import { normalizeRoomCode, type Friend, type RoomGuest, type RoomHost } from '@kino/engine';
+import { normalizeRoomCode, type Friend, type RoomGuest, type RoomHost, type RoomView } from '@kino/engine';
 import pc from 'picocolors';
 import type { Ctx } from '../context.js';
 import { ask, BACK, choose, liveScreen, notice, setStatusLine } from '../ui/prompt.js';
@@ -11,6 +11,19 @@ import { activityText, peopleLines, roomLine } from './roomText.js';
 /** Quem usa os amigos já tem um apelido e não precisa informar o nome de novo. */
 async function askName(ctx: Ctx, given: string | undefined): Promise<string | typeof BACK> {
   return given?.trim() || ctx.engine.friends.name || ask('Seu nome na sala', { default: systemName() });
+}
+
+/** A tela transmitida abre no navegador, porque o terminal não mostra vídeo. */
+function shareLines({ engine }: Ctx, { share, people }: RoomView): string[] {
+  if (!share) return [];
+  const name = people.find((p) => p.id === share.by)?.name ?? 'Alguém';
+  const url = engine.shareTab?.url;
+  return [
+    pc.yellow(`${name} está transmitindo: ${share.title}`),
+    pc.dim('A imagem abre no seu navegador · v abrir de novo'),
+    ...(url ? [pc.dim(`Se não abrir, copie: ${url}`)] : []),
+    '',
+  ];
 }
 
 /** Menu "Assistir junto": cria, entra ou mostra a sala já aberta. */
@@ -63,6 +76,9 @@ async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
   const links = createLinkInput(ctx, (text) => {
     news = text;
   });
+  const watchShare = (): void => {
+    if (room.view.share) ctx.engine.shareTab?.open();
+  };
   if (friend) call(friend);
 
   let key: 'return' | 'x' | 'c' | 'p' | 'd' | typeof BACK | null;
@@ -77,6 +93,7 @@ async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
           'Na sala',
           ...peopleLines(room.view),
           '',
+          ...shareLines(ctx, room.view),
           ...queueLines(ctx),
           ...(news ? [pc.yellow(news), ''] : []),
           pc.dim('cole um link para assistir (ou aperte u) · enter escolher filme ou série'),
@@ -84,7 +101,7 @@ async function lobby(ctx: Ctx, room: RoomHost, friend?: Friend): Promise<void> {
         ],
         ['return', 'x', ...(friends.name ? (['c'] as const) : []), ...(queue.items.length > 0 ? (['p', 'd'] as const) : [])],
         added.signal,
-        {},
+        { v: watchShare },
         links,
       );
       // Nada está tocando aqui: um link novo, de qualquer pessoa da sala, começa na hora.
@@ -148,7 +165,8 @@ async function followRoom(ctx: Ctx, room: RoomGuest): Promise<void> {
     wake.abort();
   });
   room.on('activity', (activity) => {
-    lastActivity = activityText(activity);
+    // A transmissão já tem as próprias linhas, que somem quando ela acaba.
+    lastActivity = activity.kind === 'share' ? '' : activityText(activity);
   });
   room.on('linkFailed', (reason) => {
     lastActivity = reason;
@@ -156,6 +174,9 @@ async function followRoom(ctx: Ctx, room: RoomGuest): Promise<void> {
   const links = createLinkInput(ctx, (text) => {
     lastActivity = text;
   });
+  const watchShare = (): void => {
+    if (room.view.share) ctx.engine.shareTab?.open();
+  };
 
   try {
     while (!ended) {
@@ -171,18 +192,19 @@ async function followRoom(ctx: Ctx, room: RoomGuest): Promise<void> {
       const key = await liveScreen(
         () => [
           room.view.connected ? `Você está na sala ${pc.bold(pc.cyan(room.code))}` : pc.yellow('Reconectando à sala…'),
-          pc.dim(canReopen ? 'O player foi fechado, mas a sala continua assistindo.' : 'Esperando quem criou a sala escolher o que assistir.'),
+          pc.dim(canReopen ? 'O player foi fechado, mas a sala continua assistindo.' : room.view.share ? 'A sala está vendo uma tela.' : 'Esperando quem criou a sala escolher o que assistir.'),
           '',
           'Na sala',
           ...peopleLines(room.view),
           '',
+          ...shareLines(ctx, room.view),
           ...queueLines(ctx),
           pc.dim(lastActivity),
           pc.dim(`cole um link para pôr na fila (ou aperte u) · ${canReopen ? 'r voltar a assistir · ' : ''}${room.queue.length > 0 ? 'd tirar da fila · ' : ''}q sair da sala`),
         ],
         ['q', ...(canReopen ? (['r'] as const) : []), ...(room.queue.length > 0 ? (['d'] as const) : [])],
         wake.signal,
-        {},
+        { v: watchShare },
         links,
       );
       if (key === 'd') await removeFromQueue(ctx);

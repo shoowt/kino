@@ -19,6 +19,7 @@ import {
   type Readiness,
   type RoomActivity,
   type RoomEvents,
+  type RoomShare,
   type RoomView,
 } from './protocol.js';
 import { RoomConnection } from './RoomConnection.js';
@@ -30,18 +31,22 @@ const HELLO_TIMEOUT_MS = 10_000;
 const SYNC_INTERVAL_MS = 2_000;
 /** Links de um mesmo convidado sendo verificados ao mesmo tempo. */
 const MAX_PENDING_LINKS = 3;
+const HOST_ID = 'h';
 
 export interface RoomHostOptions {
   player: Player;
   playback: PlaybackService;
   links: LinkResolver;
   name: string;
+  avatar: string | null;
   bootstrap: string[] | null;
 }
 
 interface Guest {
   key: string;
+  id: string;
   name: string;
+  avatar: string | null;
   connection: RoomConnection;
   status: Readiness;
   /** A sala não espera por ele: chegou no meio ou alguém mandou seguir. */
@@ -61,13 +66,16 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
   private readonly local: LocalPlayer;
   private readonly unsubscribers: Array<() => void>;
   private readonly timer: NodeJS.Timeout;
-  private readonly name: string;
+  private name: string;
+  private avatar: string | null;
 
   private request: PlayRequest | null = null;
   private mediaId = 0;
   private wantsPaused = false;
   private closed = false;
   private server: DhtServer | null = null;
+  private share: RoomShare | null = null;
+  private lastGuestId = 0;
 
   private constructor(
     private readonly options: RoomHostOptions,
@@ -77,6 +85,7 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
   ) {
     super();
     this.name = cleanName(options.name);
+    this.avatar = options.avatar;
     this.local = new LocalPlayer(options.player);
     this.wantsPaused = this.local.paused;
     this.request = options.playback.current;
@@ -123,6 +132,16 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
     return this.name;
   }
 
+  /** Troca o nome e a foto de quem criou a sala, para todos. */
+  setProfile(name: string, avatar: string | null): void {
+    const wanted = cleanName(name);
+    const taken = new Set([...this.guests.values()].map((g) => g.name));
+    this.name = wanted;
+    for (let n = 2; taken.has(this.name); n++) this.name = `${wanted} ${n}`;
+    this.avatar = avatar;
+    this.evaluate(true);
+  }
+
   get code(): string {
     return formatRoomCode(this.rawCode);
   }
@@ -132,12 +151,44 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
       code: this.code,
       role: 'host',
       people: [
-        { name: this.name, isHost: true, status: this.local.readiness },
-        ...[...this.guests.values()].map((g) => ({ name: g.name, isHost: false, status: g.status })),
+        { id: HOST_ID, name: this.name, avatar: this.avatar, isHost: true, status: this.local.readiness },
+        ...[...this.guests.values()].map((g) => ({ id: g.id, name: g.name, avatar: g.avatar, isHost: false, status: g.status })),
       ],
       waitingFor: this.waiting().map((g) => g.name),
       connected: true,
+      selfId: HOST_ID,
+      share: this.share,
+      canShare: true,
     };
+  }
+
+  /** Transmite a tela para a sala. A imagem vai por fora; aqui só fica combinado quem transmite. */
+  async startShare(title: string): Promise<void> {
+    if (this.share && this.share.by !== HOST_ID) throw new RoomError('Outra pessoa já está transmitindo.');
+    await this.beginShare(HOST_ID, this.name, title);
+  }
+
+  stopShare(): void {
+    if (this.share?.by === HOST_ID) this.setShare(null);
+  }
+
+  signal(to: string, data: string): void {
+    const guest = [...this.guests.values()].find((g) => g.id === to);
+    if (guest) this.send(guest, { t: 'signal', from: HOST_ID, data });
+  }
+
+  private async beginShare(by: string, name: string, title: string): Promise<void> {
+    this.setShare({ by, title });
+    this.activity({ kind: 'share', name, position: null, title });
+    // A transmissão toma o lugar do que estava passando.
+    if (this.request) await this.options.playback.stop();
+  }
+
+  private setShare(share: RoomShare | null): void {
+    if (!share && !this.share) return;
+    this.share = share;
+    this.broadcast({ t: 'share', share });
+    this.emit('change', this.view);
   }
 
   async close(): Promise<void> {
@@ -192,24 +243,29 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
         connection.end();
         return;
       }
-      guest = this.admit(key, message.name, connection);
+      guest = this.admit(key, message.name, message.avatar ?? null, connection);
     });
     connection.on('close', () => {
       clearTimeout(helloTimer);
       this.pendingConnections.delete(connection);
       if (!guest || this.guests.get(guest.key) !== guest) return;
       this.guests.delete(guest.key);
+      if (this.share?.by === guest.id) this.setShare(null);
       this.updateStartPaused();
       this.activity({ kind: 'leave', name: guest.name, position: null });
       this.evaluate(true);
     });
   }
 
-  private admit(key: string, name: string, connection: RoomConnection): Guest {
+  private admit(key: string, name: string, avatar: string | null, connection: RoomConnection): Guest {
     const previous = this.guests.get(key);
+    // Quem reconecta no meio de uma transmissão própria precisa recomeçar.
+    if (previous && this.share?.by === previous.id) this.setShare(null);
     const guest: Guest = {
       key,
+      id: previous?.id ?? `g${++this.lastGuestId}`,
       name: previous?.name ?? this.uniqueName(name),
+      avatar,
       connection,
       status: this.request ? 'loading' : 'idle',
       skipped: true,
@@ -219,7 +275,8 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
     this.guests.set(key, guest);
     previous?.connection.destroy();
     this.updateStartPaused();
-    this.send(guest, { t: 'welcome', links: true });
+    this.send(guest, { t: 'welcome', links: true, id: guest.id });
+    this.send(guest, { t: 'share', share: this.share });
     this.send(guest, { t: 'queue', items: [...this.options.playback.queue.items] });
     this.sendMedia(guest);
     if (!previous) this.activity({ kind: 'join', name: guest.name, position: null });
@@ -255,6 +312,27 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
       case 'unlink':
         this.options.playback.queue.remove(message.id);
         return;
+      case 'profile':
+        guest.name = this.uniqueName(message.name, guest);
+        guest.avatar = message.avatar;
+        this.evaluate(true);
+        return;
+      case 'share':
+        if (message.title === null) {
+          if (this.share?.by === guest.id) this.setShare(null);
+        } else if (this.share && this.share.by !== guest.id) this.send(guest, { t: 'share', share: this.share });
+        else void this.beginShare(guest.id, guest.name, message.title).catch((err: unknown) => log.warn(`Transmissão: ${errorMessage(err)}`));
+        return;
+      case 'signal': {
+        // Só entre quem transmite e quem assiste.
+        if (!this.share || (this.share.by !== guest.id && this.share.by !== message.to)) return;
+        if (message.to === HOST_ID) this.emit('signal', { from: guest.id, data: message.data });
+        else {
+          const target = [...this.guests.values()].find((g) => g.id === message.to);
+          if (target) this.send(target, { t: 'signal', from: guest.id, data: message.data });
+        }
+        return;
+      }
       case 'hello':
         return;
     }
@@ -289,6 +367,7 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
 
   private onRequest(request: PlayRequest | null): void {
     if (!request && !this.request) return;
+    if (request) this.setShare(null);
     this.request = request;
     this.mediaId += 1;
     this.wantsPaused = false;
@@ -357,8 +436,8 @@ export class RoomHost extends TypedEmitter<RoomEvents> {
     this.options.playback.startPaused = this.guests.size > 0;
   }
 
-  private uniqueName(name: string): string {
-    const taken = new Set([this.name, ...[...this.guests.values()].map((g) => g.name)]);
+  private uniqueName(name: string, except?: Guest): string {
+    const taken = new Set([this.name, ...[...this.guests.values()].filter((g) => g !== except).map((g) => g.name)]);
     let candidate = name;
     for (let n = 2; taken.has(candidate); n++) candidate = `${name} ${n}`;
     return candidate;

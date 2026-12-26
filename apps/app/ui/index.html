@@ -13,11 +13,13 @@
     <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Busque um filme ou série, ou cole um link">
   </form>
   <button class="quiet" data-do="addons">Addons</button>
-  <button class="quiet" data-do="friends">Amigos<span id="requests" hidden></span></button>
+  <button class="quiet party-button" id="party-button" data-do="party" aria-label="Amigos e sala" aria-expanded="false" aria-controls="party"><span id="party-inside"></span><span id="requests" hidden></span></button>
+  <button class="me" id="me" data-do="profile" aria-label="Seu perfil" title="Seu perfil"></button>
 </header>
 <div class="invites" id="invites" role="alert"></div>
+<aside class="party" id="party" aria-label="Amigos e sala" hidden></aside>
 <main id="view" tabindex="-1"></main>
-<footer class="row" id="row" aria-label="Sua fileira"></footer>
+<footer class="row" id="row" aria-label="Tocando agora"></footer>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>

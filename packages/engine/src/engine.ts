@@ -16,6 +16,7 @@ import { RoomHost } from './room/RoomHost.js';
 import { StreamServer } from './torrent/StreamServer.js';
 import { TorrentEngine } from './torrent/TorrentEngine.js';
 import { createLogger } from './util/logger.js';
+import { ShareTab } from './web/ShareTab.js';
 import { WebPlayer } from './web/WebPlayer.js';
 
 const log = createLogger('engine');
@@ -36,6 +37,9 @@ export class KinoEngine {
 
   /** Sala aberta neste processo, como anfitrião ou convidado. */
   room: RoomHost | RoomGuest | null = null;
+
+  /** Aba que mostra a tela transmitida na sala; `null` no aplicativo, que a mostra na própria janela. */
+  shareTab: ShareTab | null = null;
 
   private started = false;
 
@@ -84,6 +88,7 @@ export class KinoEngine {
       playback: this.playback,
       links: this.links,
       name,
+      avatar: this.friends.avatar,
       bootstrap: this.config.roomBootstrap,
     });
     this.trackRoom(room);
@@ -93,9 +98,15 @@ export class KinoEngine {
   /** Entra na sala de outra pessoa. */
   async joinRoom(code: string, name: string): Promise<RoomGuest> {
     await this.leaveRoom();
-    const room = await RoomGuest.join({ player: this.player, playback: this.playback, code, name, bootstrap: this.config.roomBootstrap });
+    const room = await RoomGuest.join({ player: this.player, playback: this.playback, code, name, avatar: this.friends.avatar, bootstrap: this.config.roomBootstrap });
     this.trackRoom(room);
     return room;
+  }
+
+  /** Salva o nome e a foto, e avisa os amigos e a sala. */
+  async setProfile(name: string, avatar: string | null): Promise<void> {
+    await this.friends.setProfile(name, avatar);
+    this.room?.setProfile(this.friends.name ?? name, this.friends.avatar);
   }
 
   /** Links à espera, da sala ou só deste usuário. */
@@ -133,8 +144,11 @@ export class KinoEngine {
 
   private trackRoom(room: RoomHost | RoomGuest): void {
     this.room = room;
+    const tab = this.config.openPage ? null : new ShareTab({ room, browser: this.config.browser });
+    this.shareTab = tab;
     room.on('closed', () => {
       if (this.room === room) this.room = null;
+      if (this.shareTab === tab) this.shareTab = null;
       this.friends.cancelInvites();
     });
   }
@@ -162,7 +176,7 @@ export { MpvIpc, MpvCommandError, MpvConnectionError } from './mpv/MpvIpc.js';
 export { Player } from './player/Player.js';
 export { PlaybackService, PlaybackError } from './playback/PlaybackService.js';
 export { formatRoomCode, normalizeRoomCode } from './room/code.js';
-export { RoomError, type RoomActivity, type RoomEvents, type RoomPerson, type RoomView } from './room/protocol.js';
+export { RoomError, type RoomActivity, type RoomEvents, type RoomPerson, type RoomShare, type RoomView } from './room/protocol.js';
 export { RoomGuest } from './room/RoomGuest.js';
 export { RoomHost } from './room/RoomHost.js';
 export { StreamServer } from './torrent/StreamServer.js';

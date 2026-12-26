@@ -63,6 +63,8 @@ kino
 
 Escolha um título, o episódio (em séries) e a fonte: o vídeo toca ali mesmo. Se você voltar ao catálogo, ele continua em miniatura no rodapé. Para ver um vídeo de um site, cole o link na busca.
 
+Se a fonte escolhida não abrir, a janela tenta as outras sozinha, começando pelas de mesma qualidade.
+
 Prefere o terminal? Tudo também está nele:
 
 ```bash
@@ -130,7 +132,7 @@ Valem no terminal e na tela do player da janela, menos os marcados com *, que s�
 
 ## Assistir junto
 
-Na janela, use **Abrir sala** e mande o código, ou **Entrar com código**. Quem está na janela e quem está no terminal podem ficar na mesma sala. No terminal:
+Na janela, clique no ícone de pessoas, no topo: ali ficam **Abrir sala**, **Entrar com código**, quem está na sala e os amigos online. Quem está na janela e quem está no terminal podem ficar na mesma sala. No terminal:
 
 1. Uma pessoa cria a sala com `kino sala criar` (ou **Assistir junto** no menu) e recebe um código, como `ABCDE-23456`.
 2. As outras entram com `kino entrar ABCDE-23456`.
@@ -151,7 +153,7 @@ Bom saber:
 
 Além de filmes e séries, dá para ver vídeos de sites, sozinho ou com a sala:
 
-- **Na sala**, qualquer pessoa cola o link: na janela, em **Pôr na fila**; no terminal, direto na tela ou depois de apertar `u`. Ele entra na fila de todos. Se nada estiver tocando na tela da sala, começa na hora.
+- **Na sala**, qualquer pessoa cola o link: na janela, em **Fila**, ao lado do nome do vídeo; no terminal, direto na tela ou depois de apertar `u`. Ele entra na fila de todos. Se nada estiver tocando na tela da sala, começa na hora.
 - **Durante um vídeo**, é igual: o link entra na fila e toca quando o atual acabar. `n` pula para o próximo.
 - **Sozinho**, cole na busca da janela, use **Abrir link** no menu do terminal ou `kino play <link>`.
 
@@ -173,14 +175,34 @@ Vídeos do YouTube abrem no player oficial: dentro da janela do KINO ou, pelo te
 - Vídeos privados ou que exigem login não abrem.
 - Links da sua rede de casa não podem ir para a sala.
 
+## Compartilhar tela
+
+Na janela do KINO, dentro de uma sala, clique em **Compartilhar tela**:
+
+1. Escolha a **tela inteira** ou **uma janela**.
+2. Em **Áudio** aparecem os programas que estão usando o som. Ligue os que seus amigos vão ouvir. Dá para mudar durante a transmissão.
+3. Clique em **Transmitir**. Quem está na sala vê no lugar do vídeo.
+
+Bom saber:
+
+- Programas de conversa, como o Discord, começam desligados, para ninguém ouvir a própria voz de volta. É só ligar, se quiser: o KINO lembra a sua escolha.
+- Um programa que começa a fazer som no meio da transmissão entra desligado, se você ainda não escolheu nada para ele.
+- A imagem e o som vão direto do seu computador para cada pessoa, sem servidor no meio. Quanto mais gente, mais upload você usa: até 7 Mb/s por pessoa.
+- Para os computadores se acharem, o KINO consulta servidores públicos do Google e da Cloudflare, que veem só o seu endereço de internet. Algumas redes bloqueiam conexões diretas e, nesse caso, a transmissão não abre.
+- Todos precisam do KINO atualizado. Quem usa o terminal também assiste: a transmissão abre em uma aba do navegador (`v` abre de novo). Para transmitir, use a janela.
+- Netflix e parecidos costumam aparecer com a imagem preta, por causa da proteção deles.
+- O som por programa exige o Windows 10 versão 2004 ou mais novo ou, no Linux, o pacote `pulseaudio-utils`. No macOS, a transmissão vai sem som.
+
 ## Amigos
 
 Para não precisar passar o código da sala toda vez, adicione quem sempre assiste com você. Não tem cadastro, senha nem servidor.
 
-1. Abra **Amigos** e escolha um apelido. O seu código aparece na janela; no terminal (`kino amigos`), aperte `c`. Ele é sempre o mesmo.
+1. Abra **Amigos** (na janela, pelo ícone de pessoas) e escolha um apelido. O seu código aparece na janela; no terminal (`kino amigos`), aperte `c`. Ele é sempre o mesmo.
 2. Mande o código para a pessoa. Ela abre **Amigos** e cola (no terminal, aperta `a` antes).
 3. O pedido aparece no seu KINO. Depois de aceitar, um vê quando o outro está online.
 4. Use **Chamar**, ou **Chamar para assistir junto** no terminal: o convite aparece no KINO dele, e é só aceitar.
+
+Na janela, clique na sua inicial, no topo, para trocar o nome, a cor ou a foto. Seus amigos e quem está na sala veem a mudança.
 
 Bom saber:
 
@@ -197,9 +219,10 @@ Bom saber:
 | `KINO_TORRENT_CACHE_DIR` | `<tmp>/kino-torrents` | Cache temporário dos torrents |
 | `KINO_STREAM_PORT` | `47810` | Servidor HTTP local de streaming (outra porta é usada se estiver ocupada) |
 | `KINO_MPV_PATH` | detecção automática | Executável do mpv |
-| `KINO_BROWSER` | navegador padrão | Só no terminal: programa que abre os vídeos do YouTube; `0` não abre sozinho |
+| `KINO_BROWSER` | navegador padrão | Só no terminal: programa que abre os vídeos do YouTube e a tela transmitida na sala; `0` não abre sozinho |
 | `KINO_MPV_ARGS` | — | Argumentos extras do mpv (separados por espaço) |
 | `KINO_MPV_COMPAT` | automático | Vídeo sem placa de vídeo, para máquinas virtuais: `1` liga, `0` desliga. O KINO liga sozinho se o mpv falhar |
+| `KINO_GPU` | automático | Janela com placa de vídeo: `0` desliga, `1` força. Em máquina virtual Linux, o KINO desliga sozinho |
 | `KINO_MPV_FULLSCREEN` | `0` | Só no terminal: abrir o mpv em tela cheia |
 | `KINO_SUBTITLE_LANGS` | `por,pob,pt,eng` | Ordem de preferência das legendas |
 | `KINO_TORRENT_IDLE_TIMEOUT_MS` | `300000` | Libera torrents sem uso |

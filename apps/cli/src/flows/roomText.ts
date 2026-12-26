@@ -26,6 +26,8 @@ export function activityText({ kind, name, position, title }: RoomActivity): str
       return `${name} pediu o próximo`;
     case 'queue':
       return `${name} pôs na fila: ${title ?? 'um link'}`;
+    case 'share':
+      return `${name} está transmitindo a tela`;
   }
 }
 

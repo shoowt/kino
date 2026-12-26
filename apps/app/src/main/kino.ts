@@ -1,8 +1,9 @@
 import { KinoEngine, loadConfig, type RoomActivity, type RoomGuest, type RoomHost } from '@kino/engine';
 import type { MetaDetail, PlayRequest, Stream, TorrentStats } from '@kino/shared';
-import { clipboard, net } from 'electron';
+import { app, clipboard, desktopCapturer, net, session, type DesktopCapturerSource } from 'electron';
 import os from 'node:os';
 import type { Api, PlayerView, Pushes, Stage, World } from '../api.js';
+import { Sound, type SoundApp } from './sound.js';
 import { toAddon, toCard, toList, toPage, toSource, toTracks } from './views.js';
 import { EMBEDS_VIDEO, type Windows } from './windows.js';
 
@@ -13,6 +14,7 @@ const IMAGE_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 60_000;
 const DELIVERY_TIMEOUT_MS = 12_000;
 const MAX_SOURCES = 5_000;
+const THUMBNAIL_WAIT_MS = 2_500;
 
 function systemName(): string {
   try {
@@ -44,13 +46,28 @@ function activityText({ kind, name, position, title }: RoomActivity): string {
       return `${name} pediu o próximo`;
     case 'queue':
       return `${name} pôs na fila: ${title ?? 'um link'}`;
+    case 'share':
+      return `${name} está transmitindo a tela`;
   }
 }
 
 /** O detalhe técnico do mpv fica no log; na tela, o que dá para fazer. */
 function failureText(text: string | null): string | null {
   if (!text?.startsWith('mpv não conseguiu abrir')) return text;
-  return text.includes('bloqueado') ? 'Este link não abriu. O site pode ter saído do ar ou bloqueado esta conexão.' : 'Esta fonte não abriu. Volte e tente outra.';
+  return text.includes('bloqueado') ? 'Este link não abriu. O site pode ter saído do ar ou bloqueado esta conexão.' : 'Nenhuma das fontes tentadas abriu. Tente mais tarde ou escolha outra na página do título.';
+}
+
+/** Uma janela travada pode segurar as miniaturas: depois de um tempo, a lista vem sem elas. */
+async function listSources(kind: 'screen' | 'window'): Promise<DesktopCapturerSource[]> {
+  const list = (width: number, height: number): Promise<DesktopCapturerSource[]> =>
+    desktopCapturer.getSources({ types: [kind], thumbnailSize: { width, height }, fetchWindowIcons: kind === 'window' });
+  // No Wayland cada pedido abre uma pergunta do sistema: lá, um só.
+  if (process.env.XDG_SESSION_TYPE === 'wayland') return list(320, 180);
+  let timer: NodeJS.Timeout | undefined;
+  const plain = new Promise<DesktopCapturerSource[]>((resolve) => {
+    timer = setTimeout(() => void list(0, 0).then((found) => found.length > 0 && resolve(found), () => undefined), THUMBNAIL_WAIT_MS);
+  });
+  return Promise.race([list(320, 180), plain]).finally(() => clearTimeout(timer));
 }
 
 /** Liga o motor à interface: guarda o que está na tela e responde aos pedidos dela. */
@@ -63,10 +80,16 @@ export class Kino {
   private torrent: TorrentStats | null = null;
   private pushTimer: NodeJS.Timeout | null = null;
 
-  private readonly sources = new Map<string, { stream: Stream; addonId: string }>();
+  private readonly sources = new Map<string, { stream: Stream; addonId: string; quality: string; search: number }>();
   private nextSource = 1;
+  private searches = 0;
   private readonly art = new Map<string, string>();
   private readonly calling = new Map<string, NodeJS.Timeout>();
+
+  private readonly sound: Sound;
+  private readonly icons = new Map<string, string | null>();
+  private readonly shareable = new Map<string, DesktopCapturerSource>();
+  private pickedSource: DesktopCapturerSource | null = null;
 
   static dataDir(): string {
     return loadConfig().dataDir;
@@ -79,7 +102,9 @@ export class Kino {
       // Quem escolhe a tela cheia é a janela do KINO.
       mpvFullscreen: false,
     });
+    this.sound = new Sound(this.engine.config.dataDir);
     this.listen();
+    this.listenSharing();
   }
 
   start(): Promise<void> {
@@ -135,7 +160,9 @@ export class Kino {
     });
     playback.on('status', ({ phase, message }) => {
       if (!this.stage) return;
-      this.stage = { ...this.stage, phase, message: phase === 'failed' ? failureText(message) : null };
+      // O aviso de troca de fonte fica na tela até o vídeo abrir.
+      const note = phase === 'failed' ? failureText(message) : phase === 'resolving' ? message : phase === 'started' ? null : this.stage.message;
+      this.stage = { ...this.stage, phase, message: note };
       this.showStage();
     });
     torrents.on('stats', (stats) => {
@@ -187,10 +214,12 @@ export class Kino {
       hasNext: room?.role === 'guest' ? engine.queue.length > 0 || player.getState().media?.hasNextVideo === true : playback.hasNext(),
       friends: {
         name: friends.name,
+        avatar: friends.avatar,
         visible: friends.visible,
         list: friends.list.map((f) => ({
           key: f.key,
           name: f.name ?? `Código ${f.code.slice(-6)}`,
+          avatar: f.avatar,
           tail: f.code.slice(-6),
           status: f.status as 'friend' | 'sent' | 'received',
           online: f.online,
@@ -222,6 +251,34 @@ export class Kino {
     };
   }
 
+  /* ---------- transmissão da tela ---------- */
+
+  private listenSharing(): void {
+    this.sound.on('apps', (apps) => void this.showSounds(apps));
+    this.sound.on('pcm', (block) => this.windows.pushToMain('sound', block));
+    this.sound.on('failed', (error) => this.windows.pushToMain('sounds', { apps: [], error, ready: true }));
+    session.defaultSession.setDisplayMediaRequestHandler((request, answer) => {
+      const source = this.pickedSource;
+      this.pickedSource = null;
+      const allowed = request.frame === this.windows.main.webContents.mainFrame;
+      // Sem uma tela escolhida no KINO, a captura é recusada.
+      answer(source && allowed ? { video: source } : {});
+    });
+    app.on('will-quit', () => this.sound.stop());
+  }
+
+  private async showSounds(apps: SoundApp[]): Promise<void> {
+    if (process.platform === 'win32') {
+      for (const { key } of apps) {
+        if (this.icons.has(key)) continue;
+        this.icons.set(key, null);
+        const icon = await app.getFileIcon(key, { size: 'normal' }).catch(() => null);
+        this.icons.set(key, icon && !icon.isEmpty() ? icon.toDataURL() : null);
+      }
+    }
+    this.windows.pushToMain('sounds', { apps: apps.map((a) => ({ ...a, icon: this.icons.get(a.key) ?? null })), error: null, ready: true });
+  }
+
   /* ---------- salas ---------- */
 
   private track(room: RoomHost | RoomGuest): void {
@@ -230,6 +287,7 @@ export class Kino {
     room.on('activity', (activity) => this.push('notice', activityText(activity)));
     room.on('linkFailed', (reason) => this.push('notice', reason));
     room.on('media', () => this.changed());
+    room.on('signal', (signal) => this.windows.pushToMain('signal', signal));
     room.on('closed', (reason) => {
       if (reason) this.push('notice', reason);
       for (const key of [...this.calling.keys()]) this.endCall(key);
@@ -300,11 +358,13 @@ export class Kino {
     sources: async (type, videoId) => {
       const { groups, errors } = await this.engine.addons.getStreams(type, videoId);
       if (this.sources.size > MAX_SOURCES) this.sources.clear();
+      const search = ++this.searches;
       const list = groups.flatMap(({ addonId, addonName, streams }) =>
         streams.map((stream) => {
           const id = String(this.nextSource++);
-          this.sources.set(id, { stream, addonId });
-          return toSource(stream, id, addonName);
+          const view = toSource(stream, id, addonName);
+          if (view.playable) this.sources.set(id, { stream, addonId, quality: view.quality, search });
+          return view;
         }),
       );
       return { list, errors: errors.map((e) => `${e.addonName}: ${e.message}`) };
@@ -321,9 +381,14 @@ export class Kino {
       this.refuseGuest();
       const source = this.sources.get(sourceId);
       if (!source) throw new Error('Escolha uma fonte de novo.');
+      const request = ({ stream, addonId }: { stream: Stream; addonId: string }): PlayRequest => ({ stream, addonId, type, metaId: id, videoId, title: name });
+      // Se a escolhida falhar, vêm as outras da mesma busca, começando pelas de mesma qualidade.
+      const others = [...this.sources.values()]
+        .filter((s) => s.search === source.search && s !== source)
+        .sort((a, b) => Number(b.quality === source.quality) - Number(a.quality === source.quality));
       // As falhas chegam pelo andamento da reprodução.
       this.engine.playback
-        .play({ stream: source.stream, addonId: source.addonId, type, metaId: id, videoId, title: name })
+        .play(request(source), others.map(request))
         .catch(() => undefined);
     },
     command: (command) => this.engine.player.execute(command),
@@ -345,6 +410,9 @@ export class Kino {
     },
     fullscreen: (on) => this.windows.setFullscreen(on),
     place: (box) => this.windows.place(box),
+    focus: () => {
+      if (!this.windows.main.isFocused()) this.windows.main.focus();
+    },
     openStage: () => {
       this.push('openStage', null);
       this.windows.main.focus();
@@ -406,10 +474,53 @@ export class Kino {
       if (join) await this.enter(invite.roomCode, friends.name ?? systemName());
     },
 
+    shareSources: async (kind) => {
+      const own = this.windows.sourceIds();
+      const sources = (await listSources(kind)).filter((s) => !own.has(s.id) && s.name.trim());
+      for (const id of this.shareable.keys()) if (id.startsWith(`${kind}:`)) this.shareable.delete(id);
+      for (const source of sources) this.shareable.set(source.id, source);
+      return sources.map((s, i) => ({
+        id: s.id,
+        kind,
+        name: kind === 'window' ? s.name : sources.length > 1 ? `Tela ${i + 1}` : 'Tela inteira',
+        image: s.thumbnail.isEmpty() ? null : s.thumbnail.toDataURL(),
+        icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
+      }));
+    },
+    pickSource: (id) => {
+      const source = this.shareable.get(id);
+      if (!source) throw new Error('Essa janela não está mais aberta. Atualize a lista.');
+      this.pickedSource = source;
+    },
+    startShare: async (title) => {
+      const { room } = this.engine;
+      if (!room) throw new Error('Abra ou entre em uma sala para compartilhar a tela.');
+      await room.startShare(title);
+      this.changed();
+    },
+    stopShare: () => {
+      this.engine.room?.stopShare();
+      this.changed();
+    },
+    signal: (to, data) => this.engine.room?.signal(to, data),
+    listenSounds: (on) => {
+      if (!on) {
+        this.sound.stop();
+        return;
+      }
+      this.sound.start().catch((err: unknown) => this.windows.pushToMain('sounds', { apps: [], error: err instanceof Error ? err.message : String(err), ready: true }));
+    },
+    chooseSounds: (keys) => this.sound.choose(keys),
+
     setName: async (name) => {
       const { friends } = this.engine;
       await friends.setName(name);
       void friends.start().catch(() => undefined);
+    },
+    setProfile: async (name, avatar) => {
+      await this.engine.setProfile(name, avatar);
+      void this.engine.friends.start().catch(() => undefined);
+      this.changed();
     },
     setVisible: (visible) => this.engine.friends.setVisible(visible),
     friendCode: () => this.engine.friends.code(),

@@ -1,6 +1,6 @@
 import type { Stage } from '../api.js';
 import { $, call, clock, esc } from './lib.js';
-import { roomSeats } from './people.js';
+import { placeScreen, shareLine, shareText, sharing, watching } from './share.js';
 import { actions, attempt, forms, go, live, paintFrame, place, say, screens, tint, view } from './shell.js';
 
 const PHASES: Record<Stage['phase'], string> = {
@@ -24,18 +24,31 @@ function set(selector: string, html: string): void {
 
 function screenText(): string {
   const { stage, room, queue } = live.world;
+  const share = shareText();
+  if (share !== null) return share;
   if (stage) {
-    if (stage.phase !== 'failed') return `<p>${PHASES[stage.phase]}</p>`;
+    if (stage.phase !== 'failed') return `<p>${esc(stage.message ?? PHASES[stage.phase])}</p>`;
     return `<p>${esc(stage.message ?? PHASES.failed)}</p><div class="acts">${queue.length > 0 && room?.role !== 'guest' ? '<button class="main" data-do="next">Ir para o próximo da fila</button>' : ''}<button class="quietline" data-do="home">Escolher outro vídeo</button></div>`;
   }
   if (room?.canReopen) return '<p>Você fechou o vídeo, mas a sala continua assistindo.</p><button class="main" data-do="reopen">Voltar a assistir</button>';
-  if (room?.role === 'guest') return '<p>Esperando quem criou a sala escolher o que assistir. Você pode colar um link na fila.</p>';
+  const shareButton = room ? '<button class="quietline" data-do="share">Compartilhar tela</button>' : '';
+  if (room?.role === 'guest') return `<p>Esperando quem criou a sala escolher o que assistir. Você pode colar um link na fila${room.canShare ? ' ou compartilhar sua tela' : ''}.</p>${room.canShare ? shareButton : ''}`;
   if (queue.length > 0) return '<p>Há vídeos esperando na fila.</p><button class="main" data-do="play-queue">Tocar a fila</button>';
-  return '<p>Escolha um filme no catálogo ou cole um link ao lado para começar.</p><button class="main" data-do="home">Ver o catálogo</button>';
+  return `<p>Escolha um filme no catálogo ou cole um link ao lado para começar.</p><div class="acts"><button class="main" data-do="home">Ver o catálogo</button>${shareButton}</div>`;
+}
+
+/** A fila só ocupa espaço quando tem algo a mostrar; `null` deixa o KINO decidir. */
+let queueWanted: boolean | null = null;
+const queueOpen = (): boolean => queueWanted ?? ((!live.world.stage && !watching() && !sharing()) || live.world.queue.length > 0);
+
+function queueButton(): string {
+  const { length } = live.world.queue;
+  return `<button class="quiet queue-button" data-do="toggle-queue" aria-pressed="${queueOpen()}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h10M4 17.5h10M18 12.5v7M14.5 16h7"/></svg>Fila${length > 0 ? ` (${length})` : ''}</button>`;
 }
 
 function nowLine(): string {
   const { stage, room, hasNext } = live.world;
+  if (watching() || sharing()) return `${shareLine()}${queueButton()}`;
   if (!stage) return '';
   const network = live.player?.network;
   const waiting = room?.waitingFor ?? [];
@@ -47,14 +60,7 @@ function nowLine(): string {
   return `<div><b>${esc(stage.title)}</b> <span>${esc(notes.join(', '))}</span></div>
     ${waiting.length > 0 ? '<button class="quietline" data-do="skip-wait">Começar sem esperar</button>' : ''}
     ${stage.inPage && hasNext ? '<button class="quietline" data-do="next">Próximo</button>' : ''}
-    <button class="quiet" data-do="stop">${room && room.role === 'host' && room.people.length > 1 ? 'Parar para todos' : 'Parar'}</button>`;
-}
-
-function codeBox(): string {
-  const { room } = live.world;
-  if (room) return `<div class="code"><div><span>Código da sala</span><b>${esc(room.code)}</b></div><button class="quietline" data-do="copy-room">Copiar</button></div>`;
-  return `<div class="solo"><p class="muted">Para assistir junto, abra uma sala e mande o código, ou entre na de alguém.</p>
-    <div class="acts"><button class="quietline" data-do="open-room">Abrir sala</button><button class="quietline" data-do="ask-join">Entrar com código</button></div></div>`;
+    ${room?.canShare ? '<button class="quiet" data-do="share">Compartilhar tela</button>' : ''}${queueButton()}<button class="quiet" data-do="stop">${room && room.role === 'host' && room.people.length > 1 ? 'Parar para todos' : 'Parar'}</button>`;
 }
 
 function queueList(): string {
@@ -69,24 +75,23 @@ function queueList(): string {
 screens.room = {
   render() {
     view.innerHTML = `<div class="hall"><section class="stage"><div class="fit"><div class="screen" data-video="room"><div class="empty" id="screen-text"></div></div></div>
-      <div class="now" id="now"></div><div class="plateia" id="seats" aria-label="Quem está na sala"></div></section>
-      <aside class="queue"><div id="code"></div><h2 id="queue-title"></h2><form data-form="link"><label class="sr" for="link">Link do vídeo</label><input id="link" name="url" placeholder="Cole um link" autocomplete="off" spellcheck="false" required><button class="quietline">Pôr na fila</button></form>
-        <ul class="items" id="queue"></ul><button class="quiet leave" id="leave" data-do="leave"></button></aside></div>`;
+      <div class="now" id="now"></div></section>
+      <aside class="queue"><h2 id="queue-title"></h2><form data-form="link"><label class="sr" for="link">Link do vídeo</label><input id="link" name="url" placeholder="Cole um link" autocomplete="off" spellcheck="false" required><button class="quietline">Pôr na fila</button></form>
+        <ul class="items" id="queue"></ul></aside></div>`;
     this.update!();
   },
   update() {
     const { stage, room } = live.world;
     void tint(stage?.art ?? null);
     $('.screen')!.style.backgroundImage = stage?.art ? `url("${encodeURI(stage.art)}")` : '';
-    set('#screen-text', screenText());
+    $('.hall')!.classList.toggle('split', queueOpen());
+    const text = screenText();
+    set('#screen-text', text);
+    $('#screen-text')!.hidden = text === '';
     set('#now', nowLine());
-    set('#seats', roomSeats());
-    set('#code', codeBox());
     set('#queue', queueList());
+    placeScreen();
     $('#queue-title')!.textContent = stage ? 'A seguir' : 'Fila';
-    const leave = $('#leave')!;
-    leave.hidden = !room;
-    leave.textContent = room?.role === 'host' ? 'Fechar a sala' : 'Sair da sala';
   },
 };
 
@@ -112,6 +117,11 @@ export async function addLink(url: string): Promise<boolean> {
 }
 
 actions.room = () => go('room');
+actions['toggle-queue'] = () => {
+  queueWanted = !queueOpen();
+  screens.room.update!();
+  if (queueWanted) $('#link')?.focus();
+};
 actions.stop = () => attempt(() => call('stop'));
 actions.next = () => attempt(() => call('next'));
 actions.reopen = () => attempt(() => call('reopen'));

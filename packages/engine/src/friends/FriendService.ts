@@ -1,6 +1,6 @@
 import type { DhtServer, default as HyperDHT, KeyPair, NoiseSocket } from 'hyperdht';
 import { formatRoomCode, normalizeRoomCode } from '../room/code.js';
-import { cleanName } from '../room/protocol.js';
+import { cleanAvatar, cleanName } from '../room/protocol.js';
 import { RoomConnection } from '../room/RoomConnection.js';
 import { destroyDht } from '../room/RoomHost.js';
 import { TypedEmitter } from '../util/TypedEmitter.js';
@@ -33,6 +33,8 @@ export interface Friend {
   key: string;
   /** `null` até a pessoa se conectar pela primeira vez. */
   name: string | null;
+  /** Foto ou cor de perfil. */
+  avatar: string | null;
   code: string;
   status: Exclude<FriendStatus, 'refused'>;
   online: boolean;
@@ -53,14 +55,14 @@ export type FriendEvents = {
   declined: [string];
 };
 
-type Message = { t: 'hello'; version: number; name: string } | { t: 'invite'; code: string } | { t: 'uninvite' } | { t: 'decline' };
+type Message = { t: 'hello'; version: number; name: string; avatar?: string | null } | { t: 'invite'; code: string } | { t: 'uninvite' } | { t: 'decline' };
 
 function parseMessage(raw: unknown): Message | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const message = raw as Record<string, unknown>;
   switch (message.t) {
     case 'hello':
-      return typeof message.version === 'number' ? { t: 'hello', version: message.version, name: cleanName(message.name) } : null;
+      return typeof message.version === 'number' ? { t: 'hello', version: message.version, name: cleanName(message.name), avatar: cleanAvatar(message.avatar) } : null;
     case 'invite': {
       const code = typeof message.code === 'string' && message.code.length < 40 ? normalizeRoomCode(message.code) : null;
       return code ? { t: 'invite', code } : null;
@@ -106,6 +108,10 @@ export class FriendService extends TypedEmitter<FriendEvents> {
     return this.store.identity?.name ?? null;
   }
 
+  get avatar(): string | null {
+    return this.store.identity?.avatar ?? null;
+  }
+
   get visible(): boolean {
     return this.store.identity?.visible ?? false;
   }
@@ -120,6 +126,7 @@ export class FriendService extends TypedEmitter<FriendEvents> {
               {
                 key: p.key,
                 name: p.name,
+                avatar: p.avatar,
                 code: formatFriendCode(Buffer.from(p.key, 'hex')),
                 status: p.status,
                 online: p.status === 'friend' && this.present.has(p.key),
@@ -143,8 +150,13 @@ export class FriendService extends TypedEmitter<FriendEvents> {
     return formatFriendCode((await this.loadKeys()).publicKey);
   }
 
-  async setName(name: string): Promise<void> {
-    this.store.setName(name);
+  setName(name: string): Promise<void> {
+    return this.setProfile(name);
+  }
+
+  /** Sem `avatar`, a foto continua a mesma. */
+  async setProfile(name: string, avatar?: string | null): Promise<void> {
+    this.store.setProfile(name, avatar);
     for (const [key, connections] of this.present) {
       if (this.wants(key)) for (const connection of connections) this.sendHello(connection);
     }
@@ -394,7 +406,7 @@ export class FriendService extends TypedEmitter<FriendEvents> {
 
   private onMessage(key: string, connection: RoomConnection, message: Message): void {
     if (message.t === 'hello') {
-      this.onHello(key, connection, message.name);
+      this.onHello(key, connection, message.name, message.avatar ?? null);
       return;
     }
     // Só amigos convidam, e só depois de se apresentar.
@@ -411,14 +423,14 @@ export class FriendService extends TypedEmitter<FriendEvents> {
     }
   }
 
-  private onHello(key: string, connection: RoomConnection, name: string): void {
+  private onHello(key: string, connection: RoomConnection, name: string, avatar: string | null): void {
     this.store.reload();
     const status = this.store.get(key)?.status;
     if (status === 'refused' || (!status && this.store.people.filter((p) => p.status === 'received').length >= MAX_REQUESTS)) {
       connection.destroy();
       return;
     }
-    this.store.set(key, status === 'friend' || status === 'sent' ? 'friend' : 'received', name);
+    this.store.set(key, status === 'friend' || status === 'sent' ? 'friend' : 'received', name, avatar);
     const open = this.present.get(key) ?? new Set();
     this.present.set(key, open.add(connection));
 
@@ -443,7 +455,7 @@ export class FriendService extends TypedEmitter<FriendEvents> {
 
   private sendHello(connection: RoomConnection): void {
     this.greeted.add(connection);
-    connection.send({ t: 'hello', version: PROTOCOL_VERSION, name: this.name ?? '' } satisfies Message);
+    connection.send({ t: 'hello', version: PROTOCOL_VERSION, name: this.name ?? '', avatar: this.avatar } satisfies Message);
   }
 
   private sendTo(key: string, message: Message): void {

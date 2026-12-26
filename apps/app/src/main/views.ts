@@ -20,13 +20,14 @@ function image(value: unknown): string | null {
 }
 
 export function toCard(meta: MetaPreview): TitleCard {
-  const extra = meta as MetaPreview & { year?: unknown; genre?: unknown };
+  const extra = meta as MetaPreview & { year?: unknown; genre?: unknown; posterShape?: unknown };
   const genres = strings(meta.genres);
   return {
     id: meta.id,
     type: meta.type,
     name: text(meta.name) || meta.id,
     poster: image(meta.poster),
+    logo: extra.posterShape === 'square' || extra.posterShape === 'landscape',
     background: image(meta.background),
     text: text(meta.description),
     // O Cinemeta manda "2019-" para séries em andamento.
@@ -37,7 +38,9 @@ export function toCard(meta: MetaPreview): TitleCard {
 }
 
 export function toPage(meta: MetaDetail): TitlePage {
-  const videos = sortVideos(meta.videos ?? []);
+  // Num canal ao vivo, os vídeos são a programação: quem toca é o próprio canal.
+  const live = meta.type !== 'series' && Boolean(meta.behaviorHints?.defaultVideoId);
+  const videos = live ? [] : sortVideos(meta.videos ?? []);
   const seasons: Season[] = [];
   if (meta.type === 'series' || videos.length > 1) {
     for (const video of videos) {

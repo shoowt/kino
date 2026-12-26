@@ -140,7 +140,7 @@ function fitSign(element: HTMLElement | null, max: number, min: number): void {
 }
 
 export function fitSigns(): void {
-  fitSign($('.film .sign'), 136, 64);
+  fitSign($('.film .sign'), 92, 52);
   fitSign($('.bill .sign'), 84, 48);
 }
 
@@ -154,7 +154,10 @@ const GENRES: Record<string, string> = {
 };
 export const genre = (name: string): string => GENRES[name] ?? name;
 export const score = (rating: string): string => rating.replace('.', ',');
-export const image = (url: string | null, extra = ''): string => (url ? `<img src="${esc(url)}" alt="" ${extra}>` : '<img alt="">');
+export const image = (url: string | null, extra = ''): string => (url ? `<img src="${esc(url)}" alt="" ${extra}>` : '<img class="broken" alt="">');
+
+// Erros de imagem não sobem na página: só a captura os vê.
+document.addEventListener('error', (event) => (event.target as Element).matches?.('img') && (event.target as Element).classList.add('broken'), true);
 
 export function isLink(text: string): boolean {
   return /^(https?:\/\/|www\.)\S+$/i.test(text.trim());
@@ -162,5 +165,5 @@ export function isLink(text: string): boolean {
 
 export function poster(card: TitleCard): string {
   const facts = [card.year, card.rating && `nota ${score(card.rating)}`].filter(Boolean).join(', ');
-  return `<button class="poster" data-do="open" data-arg="${esc(card.id)}">${image(card.poster, 'loading="lazy"')}<b>${esc(card.name)}</b><span>${esc(facts)}</span></button>`;
+  return `<button class="poster${card.logo ? ' logo' : ''}" data-do="open" data-arg="${esc(card.id)}" data-name="${esc(card.name)}">${image(card.poster, 'loading="lazy"')}<b>${esc(card.name)}</b><span>${esc(facts)}</span></button>`;
 }
