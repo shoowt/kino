@@ -115,6 +115,8 @@ export function paintFrame(): void {
 
 /* ---------- letreiro ---------- */
 
+const LINE_HEIGHT = 0.92;
+
 /** Estica ou aperta a letra até o título encher a linha; só depois diminui ou quebra. */
 function fitSign(element: HTMLElement | null, max: number, min: number): void {
   if (!element) return;
@@ -135,13 +137,21 @@ function fitSign(element: HTMLElement | null, max: number, min: number): void {
     set(size, Math.floor(low));
     return;
   }
+  // Em mais de uma linha: diminui até a maior palavra caber inteira, em no máximo três linhas.
   element.style.whiteSpace = 'normal';
-  set(min + 6, 80);
+  element.style.overflowWrap = 'normal';
+  for (let size = min + 6; size >= 26; size -= 2) {
+    if (set(size, 80) && element.offsetHeight <= size * LINE_HEIGHT * 3 + 2) return;
+  }
+  element.style.overflowWrap = '';
 }
 
 export function fitSigns(): void {
-  fitSign($('.film .sign'), 92, 52);
-  fitSign($('.bill .sign'), 84, 48);
+  // Com o celular deitado, um letreiro grande empurraria os botões para fora da tela.
+  const tallest = Math.max(48, innerHeight * 0.17);
+  const smallest = innerWidth < 640 ? 40 : 48;
+  fitSign($('.film .sign'), Math.min(92, tallest), smallest);
+  fitSign($('.bill .sign'), Math.min(84, tallest), smallest);
 }
 
 /* ---------- textos ---------- */

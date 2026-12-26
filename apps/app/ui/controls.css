@@ -57,5 +57,19 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height:
   input[type=range]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -7.5px; }
 }
 /* No celular em pé, o vídeo é baixo: as faixas usam a altura toda. */
-@media (max-height: 330px) { .tracks { inset: 6px; max-height: none; justify-content: center; } }
-@media (max-width: 560px) { .buttons { gap: 0; } .buttons button { width: 38px; } .volume input { display: none; } }
+@media (max-height: 330px), (max-width: 400px) { .tracks { inset: 6px; max-height: none; justify-content: center; } .tracks section { flex: 1; min-width: 0; } }
+@media (max-width: 560px) {
+  body.controls .panel { padding-inline: 14px; }
+  .buttons { gap: 0; }
+  .buttons button { width: 40px; flex: none; }
+  .volume input { display: none; }
+  #time { margin-left: 6px; font-size: 13px; }
+}
+/* No celular, o volume fica nos botões do aparelho, e dois toques nos lados do vídeo já pulam 10 segundos. */
+@media (max-width: 560px) and (hover: none) {
+  .volume { display: none; }
+  .buttons button { width: 46px; }
+}
+@media (max-width: 400px) and (hover: none) {
+  [data-key=back], [data-key=ahead] { display: none !important; }
+}
