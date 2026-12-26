@@ -1,6 +1,6 @@
 # KINO
 
-Filmes e séries com os addons do Stremio, sozinho ou junto com os amigos. O KINO tem uma janela própria, com catálogo, player e sala, e também funciona inteiro no terminal. O vídeo toca pelo [mpv](https://mpv.io).
+Filmes e séries com os addons do Stremio, sozinho ou junto com os amigos. O KINO tem uma janela própria, com catálogo, player e sala, no Windows, no Linux, no macOS e no **Android** (celular, tablet e TV box), e também funciona inteiro no terminal. O vídeo toca pelo [mpv](https://mpv.io).
 
 ## Estrutura
 
@@ -8,8 +8,9 @@ Filmes e séries com os addons do Stremio, sozinho ou junto com os amigos. O KIN
 packages/shared   Tipos do protocolo de addons do Stremio e do player
 packages/engine   Motor: addons, torrent com servidor HTTP Range, controle do mpv via IPC, salas, amigos, fila de links
 apps/app          Janela do KINO (Electron)
+apps/android      KINO para Android, com o mesmo motor e a mesma interface
 apps/cli          KINO no terminal
-scripts           Preparação e comando `kino`
+scripts           Preparação, comando `kino` e troca de versão
 ```
 
 ## Primeiros passos
@@ -34,6 +35,8 @@ curl -fsSL https://raw.githubusercontent.com/shoowt/kino/main/install.sh | sh
 - **mpv** (o player que abre o vídeo): pergunta antes de instalar, pelo `winget` no Windows, pelo gerenciador de pacotes no Linux (pede sua senha) ou pelo Homebrew no macOS.
 - **Janela do KINO**: baixada na primeira vez que você a abre, uns 150 MB. Quem usa só o terminal não baixa.
 - **Comando `kino`**: funciona em qualquer pasta. Se ele não for encontrado, abra um terminal novo.
+
+**Android** (8.0 ou mais novo): baixe o [kino-android.apk](https://github.com/shoowt/kino/releases/latest/download/kino-android.apk) no aparelho e abra o arquivo. O Android pede para permitir a instalação por esse navegador; depois disso, não precisa instalar mais nada. Veja [o que muda no Android](#android).
 
 Prefere clonar? Dá no mesmo, e a preparação acontece na primeira vez que abrir:
 
@@ -77,13 +80,17 @@ No macOS, o vídeo abre em uma janela do mpv ao lado da do KINO. Em alguns Linux
 
 ### Atualizar e desinstalar
 
-Para atualizar:
+Quando sai uma versão nova, o KINO avisa e mostra o que mudou. No app, clique em **Atualizar agora**; depois, dá para voltar ao aviso pelo botão **Atualizar**, no topo. No terminal, abra **Novidades** no menu inicial. No Android, ele baixa a versão nova e o próprio Android pede a confirmação.
+
+No computador, também dá para atualizar pelo terminal, a qualquer hora:
 
 ```bash
 kino atualizar
 ```
 
-Para desinstalar, apague a pasta do KINO e o atalho do comando: `%LOCALAPPDATA%\Microsoft\WindowsApps\kino.cmd` (Windows) ou `~/.local/bin/kino` (Linux e macOS). Se você instalou uma versão antiga, rode também `npm unlink -g kino`.
+Para saber se há versão nova, o KINO consulta a página de versões no GitHub ao abrir e a cada 6 horas.
+
+Para desinstalar no computador, apague a pasta do KINO e o atalho do comando: `%LOCALAPPDATA%\Microsoft\WindowsApps\kino.cmd` (Windows) ou `~/.local/bin/kino` (Linux e macOS). Se você instalou uma versão antiga, rode também `npm unlink -g kino`.
 
 Seus addons ficam salvos em `%APPDATA%\Kino` (Windows) ou `~/.config/kino` (Linux). Apague essa pasta se quiser remover tudo.
 
@@ -211,6 +218,17 @@ Bom saber:
 - Quem você recusa ou remove não consegue mais se conectar a você. Para voltar atrás, adicione o código da pessoa.
 - Sua identidade e a lista ficam em `amigos.json`, na pasta de dados do KINO. Guarde uma cópia antes de formatar o computador e não mande esse arquivo para ninguém: quem o tiver se passa por você.
 
+## Android
+
+É o mesmo KINO: catálogo, addons, torrent, salas, amigos, fila, YouTube e aviso de atualização. Quem está no celular e quem está no computador ficam na mesma sala.
+
+- **No player**, um toque mostra os controles e dois toques em um dos lados pulam 10 segundos. No celular, a tela cheia fica deitada.
+- **Ao sair do app**, o vídeo pausa. Em uma sala, ele continua, e o aviso do Android tem o botão de pausar.
+- **Transmissão de tela**: dá para assistir. Para transmitir, use o KINO no computador.
+- **Links**: abrem os do YouTube e os diretos de arquivos (`.mp4`, `.m3u8`). Os outros sites precisam do `yt-dlp`, que só funciona no computador.
+- Torrent usa a sua internet como qualquer download: no celular, prefira o Wi-Fi.
+- Os convites de amigos chegam com o KINO aberto ou em uma sala. O Android pode fechar o app parado em segundo plano.
+
 ## Configuração (variáveis de ambiente)
 
 | Variável | Padrão | Descrição |
@@ -230,3 +248,27 @@ Bom saber:
 | `KINO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (logs vão para `kino.log`; `-v` mostra no terminal) |
 
 O mpv é procurado no PATH, nas pastas do winget (`Program Files\MPV Player`, `WinGet\Links`), do Scoop e do Chocolatey e em `/usr/bin` e `/usr/local/bin`.
+
+## Publicar uma versão
+
+O aviso de atualização vem da [última versão publicada](https://github.com/shoowt/kino/releases/latest): o número sai da tag, e cada linha das notas que começa com `- ` vira uma novidade na tela.
+
+1. Troque o número em todos os lugares: `node scripts/version.mjs 0.3.0`.
+2. Monte o APK. É preciso ter o JDK 17 e o SDK do Android com o NDK 27.3.13750724, e a pasta do SDK em `ANDROID_HOME`:
+
+   ```bash
+   npm install && npm run build
+   cd apps/android && npm install
+   ./gradlew assembleRelease     # no Windows: .\gradlew assembleRelease
+   ```
+
+3. Envie o código para a `main`.
+4. Crie a versão no GitHub com a tag `v0.3.0`, as novidades em linhas `- ` e o APK com o nome `kino-android.apk`.
+
+A chave que assina o APK fica em `.kino-android`, na pasta do seu usuário, fora do repositório (`kino.jks` e `signing.properties`, com `storeFile`, `alias` e `password`). **Guarde uma cópia:** sem ela, quem já tem o app não consegue atualizar, só desinstalar e instalar de novo.
+
+## Licença
+
+O KINO usa a licença [GPL-3.0](LICENSE): você pode usar, modificar e distribuir, desde que o código continue aberto com a mesma licença.
+
+O app para Android inclui o [mpv](https://mpv.io) e o FFmpeg, montados pelo projeto [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android), e o [Node.js para celulares](https://github.com/nodejs-mobile/nodejs-mobile). A fonte da interface é a [Archivo](https://github.com/Omnibus-Type/Archivo), com licença OFL.
