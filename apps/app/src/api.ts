@@ -125,6 +125,16 @@ export interface Sounds {
   ready: boolean;
 }
 
+/** Uma versão nova do KINO. */
+export interface UpdateView {
+  version: string;
+  notes: string[];
+  state: 'new' | 'working' | 'ready' | 'failed';
+  /** De 0 a 1; `null` se não dá para medir. */
+  progress: number | null;
+  message: string | null;
+}
+
 export interface World {
   ready: boolean;
   room: (Pick<RoomView, 'code' | 'role' | 'people' | 'waitingFor' | 'connected' | 'selfId' | 'share' | 'canShare'> & { canReopen: boolean }) | null;
@@ -134,6 +144,8 @@ export interface World {
   friends: { name: string | null; avatar: string | null; visible: boolean; list: FriendView[]; invites: FriendInvite[] };
   suggestedName: string;
   fullscreen: boolean;
+  device: 'computer' | 'android';
+  update: UpdateView | null;
 }
 
 export interface Track {
@@ -210,6 +222,11 @@ export interface Api {
   listenSounds(on: boolean): void;
   /** Só o som destes programas entra na transmissão. */
   chooseSounds(keys: string[]): void;
+
+  /** Baixa e instala a versão nova; o andamento chega em `world.update`. */
+  installUpdate(): Promise<void>;
+  /** Fecha e abre de novo, já na versão instalada. */
+  restart(): void;
 
   setName(name: string): Promise<void>;
   /** `avatar`: foto pequena embutida, `cor:<matiz>` ou `null` para a cor automática. */

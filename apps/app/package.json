@@ -1,6 +1,6 @@
 {
   "name": "@kino/app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "KINO com janela própria: catálogo, player, sala e amigos sobre o mesmo motor do terminal.",
   "type": "module",
@@ -11,8 +11,8 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
-    "@kino/engine": "0.1.0",
-    "@kino/shared": "0.1.0",
+    "@kino/engine": "0.2.0",
+    "@kino/shared": "0.2.0",
     "electron": "^45.8.2"
   }
 }

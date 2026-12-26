@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { VERSION } from '@kino/engine';
 import { parseArgs } from 'node:util';
 import pc from 'picocolors';
 import { addAddon, manageAddons, printAddons, removeAddon } from './commands/addons.js';
@@ -216,7 +217,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (values.version) {
-    console.log('0.1.0');
+    console.log(VERSION);
     return 0;
   }
 

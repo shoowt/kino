@@ -116,6 +116,7 @@ export class LinkResolver {
   constructor(
     dataDir: string,
     private readonly nodePath: string = process.execPath,
+    private readonly available: boolean = true,
   ) {
     const dir = path.join(dataDir, 'bin');
     this.program = process.platform === 'win32' ? path.join(dir, 'yt-dlp', 'yt-dlp.exe') : path.join(dir, 'yt-dlp');
@@ -130,7 +131,7 @@ export class LinkResolver {
   needsDownload(input: string): boolean {
     try {
       const url = parseLink(input);
-      return !this.installed && !youtubeId(url) && needsExtractor(url.href);
+      return this.available && !this.installed && !youtubeId(url) && needsExtractor(url.href);
     } catch {
       return false;
     }
@@ -163,6 +164,7 @@ export class LinkResolver {
       }
       return [{ url: url.href, title: cleanText(name, 200) ?? url.hostname, duration: null }];
     }
+    if (!this.available) throw new LinkError('Neste aparelho abrem links do YouTube e links diretos de vídeo, como .mp4 e .m3u8.');
     await this.ensure();
     const args = ['--ignore-config', '--no-warnings', '--js-runtimes', this.runtime, '--flat-playlist', '--no-playlist'];
     const { ok, stdout, stderr } = await run(this.program, [...args, '-I', `1:${MAX_PLAYLIST}`, '-J', '--', url.href], PROBE_TIMEOUT_MS);

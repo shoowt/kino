@@ -1,5 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
+import type { MpvProcess } from './mpv/MpvController.js';
+import { VERSION } from './version.js';
 
 export interface EngineConfig {
   appVersion: string;
@@ -21,6 +23,12 @@ export interface EngineConfig {
   openPage: ((url: string) => void) | null;
   /** Janela em que o mpv desenha o vídeo (`--wid`); `null` = janela própria do mpv. */
   mpvWindow: (() => string) | null;
+  /** Inicia o mpv de outro jeito que não um programa separado, como dentro do aplicativo de Android. */
+  mpvLauncher: ((args: string[]) => MpvProcess) | null;
+  /** Abre links de outros sites com o yt-dlp, que não existe para Android. */
+  extractor: boolean;
+  /** Onde perguntar por versões novas; `null` = GitHub do KINO. */
+  updateUrl: string | null;
   /** Node usado pelo yt-dlp. */
   nodePath: string;
   /** Vídeo sem placa de vídeo: `null` decide sozinho. */
@@ -69,7 +77,7 @@ function listFromEnv(name: string, fallback: string[], separator = ','): string[
 export function loadConfig(overrides: Partial<EngineConfig> = {}): EngineConfig {
   const dataDir = process.env.KINO_DATA_DIR ?? defaultDataDir();
   const base: EngineConfig = {
-    appVersion: '0.1.0',
+    appVersion: VERSION,
     dataDir,
     torrentCacheDir: process.env.KINO_TORRENT_CACHE_DIR ?? path.join(os.tmpdir(), 'kino-torrents'),
     streamHost: process.env.KINO_STREAM_HOST ?? '127.0.0.1',
@@ -80,6 +88,9 @@ export function loadConfig(overrides: Partial<EngineConfig> = {}): EngineConfig 
     browser: process.env.KINO_BROWSER || null,
     openPage: null,
     mpvWindow: null,
+    mpvLauncher: null,
+    extractor: true,
+    updateUrl: process.env.KINO_UPDATE_URL || null,
     nodePath: process.env.KINO_NODE || process.execPath,
     mpvCompat: process.env.KINO_MPV_COMPAT ? process.env.KINO_MPV_COMPAT !== '0' : null,
     addonTimeoutMs: intFromEnv('KINO_ADDON_TIMEOUT_MS', 15_000),

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Api } from '../api.js';
+import { DesktopHost, reopenIfAsked } from './desktop.js';
 import { Kino } from './kino.js';
 import { Windows } from './windows.js';
 
@@ -51,7 +52,7 @@ async function open(): Promise<void> {
   serveInterface();
   let kino: Kino | null = null;
   const windows = new Windows((on) => kino?.setFullscreen(on));
-  kino = new Kino(windows);
+  kino = new Kino(new DesktopHost(windows, Kino.dataDir()));
   const { api, engine } = kino;
 
   const log = fs.createWriteStream(path.join(engine.config.dataDir, 'kino.log'), { flags: 'a' });
@@ -75,7 +76,10 @@ async function open(): Promise<void> {
     if (leaving) return;
     leaving = true;
     const timeout = new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS));
-    void Promise.race([engine.stop().catch(() => undefined), timeout]).then(() => app.exit(0));
+    void Promise.race([engine.stop().catch(() => undefined), timeout]).then(() => {
+      reopenIfAsked();
+      app.exit(0);
+    });
   });
 
   await Promise.all([windows.load(), kino.start()]);

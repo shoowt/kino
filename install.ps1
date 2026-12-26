@@ -12,18 +12,19 @@
 
   if ((Test-Path $dir) -and -not (Test-Path (Join-Path $dir 'scripts\launch.mjs')) -and (Get-ChildItem $dir -Force | Select-Object -First 1)) {
     Write-Host "A pasta $dir ja existe e nao e do KINO. Escolha outra com `$env:KINO_DIR."
+    $global:LASTEXITCODE = 1
     return
   }
 
   if (Test-Path (Join-Path $dir '.git')) {
-    if (-not $git) { Write-Host 'Instale o git para atualizar o KINO.'; return }
+    if (-not $git) { Write-Host 'Instale o git para atualizar o KINO.'; $global:LASTEXITCODE = 1; return }
     Write-Host "Atualizando o KINO em $dir..."
     & git -C $dir pull --quiet --ff-only
-    if ($LASTEXITCODE -ne 0) { Write-Host "Nao foi possivel atualizar. Ha alteracoes suas em $dir?"; return }
+    if ($LASTEXITCODE -ne 0) { Write-Host "Nao foi possivel atualizar. Ha alteracoes suas em $dir?"; $global:LASTEXITCODE = 1; return }
   } elseif ($git -and -not (Test-Path $dir)) {
     Write-Host "Baixando o KINO em $dir..."
     & git clone --quiet --depth 1 "$repo.git" $dir
-    if ($LASTEXITCODE -ne 0) { Write-Host 'Nao foi possivel baixar o KINO. Verifique a internet.'; return }
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Nao foi possivel baixar o KINO. Verifique a internet.'; $global:LASTEXITCODE = 1; return }
   } else {
     Write-Host "Baixando o KINO em $dir..."
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('kino-' + [guid]::NewGuid().ToString('N'))
@@ -39,6 +40,7 @@
       Copy-Item "$temp\kino-main\*" $dir -Recurse -Force
     } catch {
       Write-Host "Nao foi possivel baixar o KINO: $($_.Exception.Message)"
+      $global:LASTEXITCODE = 1
       return
     } finally {
       Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue

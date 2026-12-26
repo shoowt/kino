@@ -3,11 +3,12 @@ import { loadAddons } from './addons.js';
 import { reloadHome, search } from './home.js';
 import { runShortcut, shortcut } from './keys.js';
 import { $, call, listen } from './lib.js';
-import { paintInvites, paintParty, paintRow } from './people.js';
+import { openParty, paintInvites, paintParty, paintRow } from './people.js';
 import { addLink, dim } from './room.js';
 import { followShare, onShareChange, onSignal, onSound, onSounds, placeScreen, shareKey, watching } from './share.js';
 import { actions, attempt, fitSigns, forms, go, isLink, live, place, render, say, screens } from './shell.js';
 import { reloadSources } from './title.js';
+import { paintUpdate } from './update.js';
 
 const find = $<HTMLInputElement>('#q')!;
 
@@ -39,6 +40,7 @@ function update(): void {
   paintRow();
   paintParty();
   paintInvites();
+  paintUpdate();
   placeScreen();
   dim();
   trackVideo();
@@ -122,6 +124,19 @@ document.addEventListener('keydown', (event) => {
   if (live.world.stage.inPage && name === 'fullscreen') return;
   event.preventDefault();
   void attempt(() => runShortcut(name, live.world, live.player));
+});
+/** Botão de voltar do Android: desfaz uma coisa por vez; sem nada a desfazer, o sistema sai do KINO. */
+addEventListener('kino-back', (event) => {
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
+  if (dialog) dialog.close();
+  else if (live.world.fullscreen) void call('fullscreen', false);
+  else if (!$('#party')!.hidden) openParty(false);
+  else if (place.screen !== 'home' || find.value) {
+    find.value = '';
+    go('home');
+    update();
+  } else return;
+  event.preventDefault();
 });
 addEventListener('resize', () => {
   fitSigns();

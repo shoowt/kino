@@ -5,6 +5,9 @@ import { $, call, clock, esc, listen, message, toaster } from './lib.js';
 const IDLE_MS = 2_600;
 /** Espera para saber se o clique é duplo, que abre a tela cheia. */
 const DOUBLE_CLICK_MS = 230;
+const DOUBLE_TAP_MS = 300;
+/** Quem toca com o dedo não tem o mouse parado sobre os controles. */
+const HOVERS = matchMedia('(hover: hover)');
 
 const seek = $<HTMLInputElement>('#seek')!;
 const volume = $<HTMLInputElement>('#volume')!;
@@ -18,6 +21,9 @@ let player: PlayerView | null = null;
 let dragging = false;
 let idleTimer = 0;
 let clickTimer = 0;
+/** Os controles estavam escondidos quando o dedo encostou. */
+let wasIdle = false;
+let lastTap = { at: 0, side: 0 };
 
 /** Troca o ícone e o nome de um botão. */
 function setButton(id: string, icon: string, label: string, key: string): void {
@@ -36,7 +42,7 @@ function wake(): void {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = window.setTimeout(() => {
-    if (panel.matches(':hover')) wake();
+    if (HOVERS.matches && panel.matches(':hover')) wake();
     else if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
   }, IDLE_MS);
 }
@@ -120,21 +126,36 @@ listen({
   },
 });
 
-document.addEventListener('mousemove', wake);
+document.addEventListener('mousemove', () => HOVERS.matches && wake());
 document.addEventListener('pointerdown', () => {
+  wasIdle = document.body.classList.contains('idle');
   wake();
   void call('focus');
 });
 document.documentElement.addEventListener('mouseleave', () => {
   if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
 });
-$('#tap')!.addEventListener('click', () => {
+/** Um toque mostra ou esconde os controles; dois toques num dos lados pulam 10 segundos. */
+function tap(event: MouseEvent): void {
+  const side = event.clientX < innerWidth / 3 ? -1 : event.clientX > (innerWidth * 2) / 3 ? 1 : 0;
+  const double = side !== 0 && side === lastTap.side && event.timeStamp - lastTap.at < DOUBLE_TAP_MS;
+  lastTap = { at: event.timeStamp, side };
+  if (double) {
+    say(side < 0 ? '10 s para trás' : '10 s para a frente');
+    run(runShortcut(side < 0 ? 'back' : 'ahead', world, player));
+  } else if (!wasIdle && player?.status === 'playing') document.body.classList.add('idle');
+}
+$('#tap')!.addEventListener('click', (event) => {
   if (isMini()) {
     run(call('openStage'));
     return;
   }
   if (!tracks.hidden) {
     closeTracks();
+    return;
+  }
+  if ((event as PointerEvent).pointerType === 'touch') {
+    tap(event);
     return;
   }
   if (clickTimer) {

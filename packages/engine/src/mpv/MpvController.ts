@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,6 +50,15 @@ export class PlayerError extends Error {
   }
 }
 
+/** O que o controlador usa do processo do mpv. */
+export interface MpvProcess {
+  readonly exitCode: number | null;
+  readonly stderr: NodeJS.ReadableStream | null;
+  kill(signal?: NodeJS.Signals): boolean;
+  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  once(event: 'error', listener: (err: NodeJS.ErrnoException) => void): unknown;
+}
+
 export interface MpvControllerOptions {
   /** `null` localiza o mpv automaticamente a cada inicialização. */
   mpvPath: string | null;
@@ -57,6 +66,8 @@ export interface MpvControllerOptions {
   fullscreen: boolean;
   /** Janela do aplicativo em que o vídeo aparece; `null` = janela própria do mpv. */
   window: (() => string) | null;
+  /** Substitui a execução do programa mpv. */
+  launcher: ((args: string[]) => MpvProcess) | null;
   preferredSubtitleLangs: string[];
   telemetryIntervalMs: number;
   compat: CompatMode;
@@ -65,7 +76,7 @@ export interface MpvControllerOptions {
 }
 
 /** No Windows, traz o vídeo para a frente da camada em que o aplicativo desenha. */
-const RAISE_SCRIPT = fileURLToPath(new URL('../../assets/raise.lua', import.meta.url));
+const raiseScript = (): string => fileURLToPath(new URL('../../assets/raise.lua', import.meta.url));
 
 /** Gravar o relatório de falha do sistema pode atrasar o fim do processo. */
 const CRASH_EXIT_TIMEOUT_MS = 20_000;
@@ -136,7 +147,7 @@ function clamp(value: number, min: number, max: number): number {
  * carregamento de mídia, comandos de controle, faixas de áudio/legenda e telemetria contínua.
  */
 export class MpvController extends TypedEmitter<PlayerEvents> {
-  private process: ChildProcess | null = null;
+  private process: MpvProcess | null = null;
   private ipc: MpvIpc | null = null;
   private socketPath: string | null = null;
   private starting: Promise<MpvIpc> | null = null;
@@ -420,7 +431,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
       ...(window
         ? [`--wid=${window}`, '--osc=no', '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-cursor=no']
         : ['--osc=yes']),
-      ...(window && process.platform === 'win32' ? [`--script=${RAISE_SCRIPT}`, `--script-opts-append=kino_window=${window}`] : []),
+      ...(window && process.platform === 'win32' ? [`--script=${raiseScript()}`, `--script-opts-append=kino_window=${window}`] : []),
       '--hr-seek=yes',
       '--hwdec=auto-safe',
       '--cache=yes',
@@ -440,9 +451,10 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
       ...this.options.extraArgs,
     ];
 
-    const mpvPath = locateMpv(this.options.mpvPath);
+    const { launcher } = this.options;
+    const mpvPath = launcher ? 'interno' : locateMpv(this.options.mpvPath);
     log.info(`Iniciando mpv (${mpvPath})${this.options.compat.enabled ? ' em modo compatível' : ''}.`);
-    const child = spawn(mpvPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false });
+    const child: MpvProcess = launcher ? launcher(args) : spawn(mpvPath, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false });
     this.process = child;
     this.exit = new Promise((resolve) => {
       child.once('exit', () => resolve());
@@ -484,7 +496,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
     return ipc;
   }
 
-  private onProcessExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
+  private onProcessExit(child: MpvProcess, code: number | null, signal: NodeJS.Signals | null): void {
     if (this.process !== child) return;
     const position = toNumber(this.props.get('time-pos')) ?? 0;
     const paused = this.props.get('pause') === true;

@@ -1,11 +1,9 @@
-import { KinoEngine, loadConfig, type RoomActivity, type RoomGuest, type RoomHost } from '@kino/engine';
+import { findUpdate, KinoEngine, loadConfig, type Release, type RoomActivity, type RoomGuest, type RoomHost } from '@kino/engine';
 import type { MetaDetail, PlayRequest, Stream, TorrentStats } from '@kino/shared';
-import { app, clipboard, desktopCapturer, net, session, type DesktopCapturerSource } from 'electron';
 import os from 'node:os';
-import type { Api, PlayerView, Pushes, Stage, World } from '../api.js';
-import { Sound, type SoundApp } from './sound.js';
+import type { Api, PlayerView, Pushes, Stage, UpdateView, World } from '../api.js';
+import type { Host, Sharing } from './host.js';
 import { toAddon, toCard, toList, toPage, toSource, toTracks } from './views.js';
-import { EMBEDS_VIDEO, type Windows } from './windows.js';
 
 const PUSH_DELAY_MS = 30;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -14,7 +12,7 @@ const IMAGE_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 60_000;
 const DELIVERY_TIMEOUT_MS = 12_000;
 const MAX_SOURCES = 5_000;
-const THUMBNAIL_WAIT_MS = 2_500;
+const UPDATE_CHECK_MS = 6 * 60 * 60_000;
 
 function systemName(): string {
   try {
@@ -57,19 +55,6 @@ function failureText(text: string | null): string | null {
   return text.includes('bloqueado') ? 'Este link não abriu. O site pode ter saído do ar ou bloqueado esta conexão.' : 'Nenhuma das fontes tentadas abriu. Tente mais tarde ou escolha outra na página do título.';
 }
 
-/** Uma janela travada pode segurar as miniaturas: depois de um tempo, a lista vem sem elas. */
-async function listSources(kind: 'screen' | 'window'): Promise<DesktopCapturerSource[]> {
-  const list = (width: number, height: number): Promise<DesktopCapturerSource[]> =>
-    desktopCapturer.getSources({ types: [kind], thumbnailSize: { width, height }, fetchWindowIcons: kind === 'window' });
-  // No Wayland cada pedido abre uma pergunta do sistema: lá, um só.
-  if (process.env.XDG_SESSION_TYPE === 'wayland') return list(320, 180);
-  let timer: NodeJS.Timeout | undefined;
-  const plain = new Promise<DesktopCapturerSource[]>((resolve) => {
-    timer = setTimeout(() => void list(0, 0).then((found) => found.length > 0 && resolve(found), () => undefined), THUMBNAIL_WAIT_MS);
-  });
-  return Promise.race([list(320, 180), plain]).finally(() => clearTimeout(timer));
-}
-
 /** Liga o motor à interface: guarda o que está na tela e responde aos pedidos dela. */
 export class Kino {
   readonly engine: KinoEngine;
@@ -86,25 +71,17 @@ export class Kino {
   private readonly art = new Map<string, string>();
   private readonly calling = new Map<string, NodeJS.Timeout>();
 
-  private readonly sound: Sound;
-  private readonly icons = new Map<string, string | null>();
-  private readonly shareable = new Map<string, DesktopCapturerSource>();
-  private pickedSource: DesktopCapturerSource | null = null;
+  private release: Release | null = null;
+  private update: Pick<UpdateView, 'state' | 'progress' | 'message'> = { state: 'new', progress: null, message: null };
 
   static dataDir(): string {
     return loadConfig().dataDir;
   }
 
-  constructor(private readonly windows: Windows) {
-    this.engine = new KinoEngine({
-      mpvWindow: EMBEDS_VIDEO ? () => windows.videoId() : null,
-      openPage: (url) => windows.openPage(url),
-      // Quem escolhe a tela cheia é a janela do KINO.
-      mpvFullscreen: false,
-    });
-    this.sound = new Sound(this.engine.config.dataDir);
+  constructor(private readonly host: Host) {
+    // Quem escolhe a tela cheia é a interface do KINO.
+    this.engine = new KinoEngine({ mpvFullscreen: false, ...host.engine });
     this.listen();
-    this.listenSharing();
   }
 
   start(): Promise<void> {
@@ -112,6 +89,8 @@ export class Kino {
       this.ready = true;
       this.changed();
       void this.engine.friends.start().catch(() => undefined);
+      void this.checkUpdate();
+      setInterval(() => void this.checkUpdate(), UPDATE_CHECK_MS).unref();
     });
     return this.starting;
   }
@@ -124,7 +103,7 @@ export class Kino {
   /* ---------- do motor para a interface ---------- */
 
   private push<K extends keyof Pushes>(name: K, data: Pushes[K]): void {
-    this.windows.push(name, data);
+    this.host.push(name, data);
   }
 
   /** Junta mudanças próximas em um envio só. */
@@ -142,7 +121,7 @@ export class Kino {
     friends.on('change', () => this.changed());
     friends.on('invite', () => {
       this.changed();
-      if (!this.windows.main.isFocused()) this.windows.main.flashFrame(true);
+      if (!this.host.isFocused()) this.host.attention(`${friends.invites.at(-1)?.name ?? 'Um amigo'} chamou você para assistir junto`);
     });
     friends.on('request', (friend) => this.push('notice', `${friend.name ?? 'Alguém'} quer ser seu amigo`));
     friends.on('declined', (name) => {
@@ -194,10 +173,10 @@ export class Kino {
   /** Mostra a janela do vídeo só quando há imagem; antes disso, a interface conta o andamento. */
   private showStage(): void {
     const { stage } = this;
-    if (!stage || stage.phase === 'failed') this.windows.setContent('none');
-    else if (stage.inPage) this.windows.setContent(this.engine.player.browserUrl ? 'page' : 'none');
-    else this.windows.setContent(stage.phase === 'started' || stage.phase === 'fetching-subtitles' ? 'mpv' : 'none');
-    if (!stage && this.fullscreen) this.windows.setFullscreen(false);
+    if (!stage || stage.phase === 'failed') this.host.setContent('none');
+    else if (stage.inPage) this.host.setContent(this.engine.player.browserUrl ? 'page' : 'none');
+    else this.host.setContent(stage.phase === 'started' || stage.phase === 'fetching-subtitles' ? 'mpv' : 'none');
+    if (!stage && this.fullscreen) this.host.setFullscreen(false);
     this.changed();
   }
 
@@ -208,7 +187,7 @@ export class Kino {
     for (const friend of friends.list) if (friend.name && names.has(friend.name)) this.endCall(friend.key);
     return {
       ready: this.ready,
-      room: room ? { ...room.view, canReopen: room.role === 'guest' && room.media !== null && !this.stage } : null,
+      room: room ? { ...room.view, canShare: room.view.canShare && this.host.sharing !== null, canReopen: room.role === 'guest' && room.media !== null && !this.stage } : null,
       queue: [...engine.queue],
       stage: this.stage,
       hasNext: room?.role === 'guest' ? engine.queue.length > 0 || player.getState().media?.hasNextVideo === true : playback.hasNext(),
@@ -227,8 +206,10 @@ export class Kino {
         })),
         invites: friends.invites,
       },
-      suggestedName: friends.name ?? systemName(),
+      suggestedName: friends.name ?? this.host.userName ?? systemName(),
       fullscreen: this.fullscreen,
+      device: this.host.device,
+      update: this.release && { version: this.release.version, notes: this.release.notes, ...this.update },
     };
   }
 
@@ -251,32 +232,24 @@ export class Kino {
     };
   }
 
-  /* ---------- transmissão da tela ---------- */
+  /* ---------- versões novas ---------- */
 
-  private listenSharing(): void {
-    this.sound.on('apps', (apps) => void this.showSounds(apps));
-    this.sound.on('pcm', (block) => this.windows.pushToMain('sound', block));
-    this.sound.on('failed', (error) => this.windows.pushToMain('sounds', { apps: [], error, ready: true }));
-    session.defaultSession.setDisplayMediaRequestHandler((request, answer) => {
-      const source = this.pickedSource;
-      this.pickedSource = null;
-      const allowed = request.frame === this.windows.main.webContents.mainFrame;
-      // Sem uma tela escolhida no KINO, a captura é recusada.
-      answer(source && allowed ? { video: source } : {});
-    });
-    app.on('will-quit', () => this.sound.stop());
+  private async checkUpdate(): Promise<void> {
+    if (this.update.state !== 'new') return;
+    const found = await findUpdate(this.engine.config.updateUrl);
+    if (!found || this.update.state !== 'new') return;
+    this.release = found;
+    this.changed();
   }
 
-  private async showSounds(apps: SoundApp[]): Promise<void> {
-    if (process.platform === 'win32') {
-      for (const { key } of apps) {
-        if (this.icons.has(key)) continue;
-        this.icons.set(key, null);
-        const icon = await app.getFileIcon(key, { size: 'normal' }).catch(() => null);
-        this.icons.set(key, icon && !icon.isEmpty() ? icon.toDataURL() : null);
-      }
-    }
-    this.windows.pushToMain('sounds', { apps: apps.map((a) => ({ ...a, icon: this.icons.get(a.key) ?? null })), error: null, ready: true });
+  private setUpdate(update: Partial<typeof this.update>): void {
+    this.update = { ...this.update, ...update };
+    this.changed();
+  }
+
+  private get sharing(): Sharing {
+    if (!this.host.sharing) throw new Error('Este aparelho ainda não transmite a tela.');
+    return this.host.sharing;
   }
 
   /* ---------- salas ---------- */
@@ -287,7 +260,7 @@ export class Kino {
     room.on('activity', (activity) => this.push('notice', activityText(activity)));
     room.on('linkFailed', (reason) => this.push('notice', reason));
     room.on('media', () => this.changed());
-    room.on('signal', (signal) => this.windows.pushToMain('signal', signal));
+    room.on('signal', (signal) => this.host.pushToMain('signal', signal));
     room.on('closed', (reason) => {
       if (reason) this.push('notice', reason);
       for (const key of [...this.calling.keys()]) this.endCall(key);
@@ -371,9 +344,8 @@ export class Kino {
     },
     image: async (url) => {
       if (!/^https?:\/\//i.test(url)) throw new Error('Imagem inválida.');
-      const response = await net.fetch(url, { signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS), credentials: 'omit' });
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (!response.ok || bytes.length > MAX_IMAGE_BYTES) throw new Error('Imagem indisponível.');
+      const { ok, bytes } = await this.host.fetchImage(url, AbortSignal.timeout(IMAGE_TIMEOUT_MS));
+      if (!ok || bytes.length > MAX_IMAGE_BYTES) throw new Error('Imagem indisponível.');
       return bytes;
     },
 
@@ -408,14 +380,14 @@ export class Kino {
     reopen: () => {
       if (this.engine.room?.role === 'guest') this.engine.room.reopen();
     },
-    fullscreen: (on) => this.windows.setFullscreen(on),
-    place: (box) => this.windows.place(box),
+    fullscreen: (on) => this.host.setFullscreen(on),
+    place: (box) => this.host.place(box),
     focus: () => {
-      if (!this.windows.main.isFocused()) this.windows.main.focus();
+      if (!this.host.isFocused()) this.host.focus();
     },
     openStage: () => {
       this.push('openStage', null);
-      this.windows.main.focus();
+      this.host.focus();
     },
 
     addLink: async (url) => {
@@ -452,7 +424,7 @@ export class Kino {
     },
     call: async (key) => {
       const { friends } = this.engine;
-      if (!this.engine.room) this.track(await this.engine.createRoom(friends.name ?? systemName()));
+      if (!this.engine.room) this.track(await this.engine.createRoom(friends.name ?? this.host.userName ?? systemName()));
       const { room } = this.engine;
       if (!room) return;
       friends.invite(key, room.code);
@@ -471,27 +443,11 @@ export class Kino {
       const invite = friends.invites.find((i) => i.key === key);
       if (!invite) throw new Error('Este convite não vale mais.');
       friends.answerInvite(key, !join);
-      if (join) await this.enter(invite.roomCode, friends.name ?? systemName());
+      if (join) await this.enter(invite.roomCode, friends.name ?? this.host.userName ?? systemName());
     },
 
-    shareSources: async (kind) => {
-      const own = this.windows.sourceIds();
-      const sources = (await listSources(kind)).filter((s) => !own.has(s.id) && s.name.trim());
-      for (const id of this.shareable.keys()) if (id.startsWith(`${kind}:`)) this.shareable.delete(id);
-      for (const source of sources) this.shareable.set(source.id, source);
-      return sources.map((s, i) => ({
-        id: s.id,
-        kind,
-        name: kind === 'window' ? s.name : sources.length > 1 ? `Tela ${i + 1}` : 'Tela inteira',
-        image: s.thumbnail.isEmpty() ? null : s.thumbnail.toDataURL(),
-        icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : null,
-      }));
-    },
-    pickSource: (id) => {
-      const source = this.shareable.get(id);
-      if (!source) throw new Error('Essa janela não está mais aberta. Atualize a lista.');
-      this.pickedSource = source;
-    },
+    shareSources: async (kind) => this.sharing.sources(kind),
+    pickSource: (id) => this.sharing.pick(id),
     startShare: async (title) => {
       const { room } = this.engine;
       if (!room) throw new Error('Abra ou entre em uma sala para compartilhar a tela.');
@@ -503,14 +459,21 @@ export class Kino {
       this.changed();
     },
     signal: (to, data) => this.engine.room?.signal(to, data),
-    listenSounds: (on) => {
-      if (!on) {
-        this.sound.stop();
-        return;
+    listenSounds: (on) => this.sharing.listenSounds(on),
+    chooseSounds: (keys) => this.sharing.chooseSounds(keys),
+
+    installUpdate: async () => {
+      const { release } = this;
+      if (!release || this.update.state === 'working') return;
+      this.setUpdate({ state: 'working', progress: null, message: null });
+      try {
+        await this.host.updating.install(release, (progress) => this.setUpdate({ progress }));
+        this.setUpdate({ state: 'ready' });
+      } catch (err) {
+        this.setUpdate({ state: 'failed', message: err instanceof Error ? err.message : String(err) });
       }
-      this.sound.start().catch((err: unknown) => this.windows.pushToMain('sounds', { apps: [], error: err instanceof Error ? err.message : String(err), ready: true }));
     },
-    chooseSounds: (keys) => this.sound.choose(keys),
+    restart: () => this.host.updating.restart(),
 
     setName: async (name) => {
       const { friends } = this.engine;
@@ -545,9 +508,9 @@ export class Kino {
       await this.engine.addons.remove(url);
     },
 
-    copy: (text) => clipboard.writeText(text),
+    copy: (text) => this.host.copy(text),
     frame: (color, ink) => {
-      if (/^#[\da-f]{6}$/i.test(color) && /^#[\da-f]{6}$/i.test(ink)) this.windows.setFrame(color, ink);
+      if (/^#[\da-f]{6}$/i.test(color) && /^#[\da-f]{6}$/i.test(ink)) this.host.setFrame(color, ink);
     },
   };
 }

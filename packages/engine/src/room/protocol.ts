@@ -122,7 +122,7 @@ function isRaw(value: unknown): value is Raw {
 
 export function cleanText(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const clean = value.replace(/[\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, max);
+  const clean = value.replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, max);
   return clean || undefined;
 }
 
@@ -172,7 +172,7 @@ function headers(value: unknown): Record<string, string> | undefined {
   if (!isRaw(value)) return undefined;
   const valid = Object.entries(value)
     .slice(0, 30)
-    .filter((e): e is [string, string] => /^[\w-]{1,100}$/.test(e[0]) && typeof e[1] === 'string' && /^[^\p{Cc}]{0,4096}$/u.test(e[1]));
+    .filter((e): e is [string, string] => /^[\w-]{1,100}$/.test(e[0]) && typeof e[1] === 'string' && /^[^\x00-\x1f\x7f-\x9f]{0,4096}$/u.test(e[1]));
   return valid.length > 0 ? Object.fromEntries(valid) : undefined;
 }
 

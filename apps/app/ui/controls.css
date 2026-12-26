@@ -35,7 +35,7 @@ input[type=range] { appearance: none; height: 18px; margin: 0; background: none;
 #seek { width: 100%; display: block; }
 input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--lamp) var(--at, 0%), rgb(255 255 255 / .5) var(--at, 0%) var(--loaded, 0%), rgb(255 255 255 / .24) var(--loaded, 0%)); }
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height: 15px; margin-top: -5px; border-radius: 50%; background: var(--lamp); }
-.tracks { position: absolute; right: 20px; bottom: 100px; display: flex; gap: 28px; max-height: calc(100% - 130px); padding: 16px 18px; border-radius: 6px; background: rgb(0 0 0 / .88); }
+.tracks { position: absolute; z-index: 1; right: 20px; bottom: 100px; display: flex; gap: 28px; max-height: calc(100% - 130px); padding: 16px 18px; border-radius: 6px; background: rgb(0 0 0 / .88); }
 .tracks[hidden] { display: none; }
 .tracks section { min-width: 150px; overflow-y: auto; scrollbar-width: thin; }
 .tracks h2 { font-size: 15px; margin-bottom: 6px; }
@@ -44,4 +44,18 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height:
 .mini .center, .mini .notice, .mini .tracks { display: none; }
 .mini .tap { cursor: pointer; }
 .mini .tap:hover { box-shadow: inset 0 0 0 3px var(--lamp); }
+@media (hover: none) {
+  [data-tip]::after { display: none; }
+  body.controls { -webkit-tap-highlight-color: transparent; }
+  .mini .tap:hover { box-shadow: none; }
+  .buttons button:hover { background: none; }
+  .buttons button:active, .tracks button:active, #open-tracks[aria-expanded=true] { background: rgb(255 255 255 / .16); }
+  .buttons button { width: 52px; height: 52px; }
+  .buttons svg { width: 30px; height: 30px; }
+  .tracks button { padding-block: 12px; }
+  input[type=range] { height: 36px; }
+  input[type=range]::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -7.5px; }
+}
+/* No celular em pé, o vídeo é baixo: as faixas usam a altura toda. */
+@media (max-height: 330px) { .tracks { inset: 6px; max-height: none; justify-content: center; } }
 @media (max-width: 560px) { .buttons { gap: 0; } .buttons button { width: 38px; } .volume input { display: none; } }

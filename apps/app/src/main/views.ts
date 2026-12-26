@@ -37,6 +37,9 @@ export function toCard(meta: MetaPreview): TitleCard {
   };
 }
 
+/** Dia/mês/ano. O Node do Android não traz os formatos de cada idioma. */
+const day = (date: Date): string => [date.getDate(), date.getMonth() + 1, date.getFullYear()].map((n) => String(n).padStart(2, '0')).join('/');
+
 export function toPage(meta: MetaDetail): TitlePage {
   // Num canal ao vivo, os vídeos são a programação: quem toca é o próprio canal.
   const live = meta.type !== 'series' && Boolean(meta.behaviorHints?.defaultVideoId);
@@ -54,7 +57,7 @@ export function toPage(meta: MetaDetail): TitlePage {
         number: episode,
         name: text(video.title) || text(video.name) || (episode === null ? 'Vídeo' : `Episódio ${episode}`),
         image: image(video.thumbnail),
-        upcoming: released > Date.now() ? new Date(released).toLocaleDateString('pt-BR') : null,
+        upcoming: released > Date.now() ? day(new Date(released)) : null,
       } satisfies Episode);
     }
   }

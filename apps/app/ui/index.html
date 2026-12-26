@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KINO</title>
 <link rel="stylesheet" href="kino.css">
 </head>
@@ -12,6 +13,7 @@
     <label class="sr" for="q">Buscar filme ou série, ou colar um link</label>
     <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Busque um filme ou série, ou cole um link">
   </form>
+  <button class="quietline" id="update" data-do="update" hidden></button>
   <button class="quiet" data-do="addons">Addons</button>
   <button class="quiet party-button" id="party-button" data-do="party" aria-label="Amigos e sala" aria-expanded="false" aria-controls="party"><span id="party-inside"></span><span id="requests" hidden></span></button>
   <button class="me" id="me" data-do="profile" aria-label="Seu perfil" title="Seu perfil"></button>

@@ -5,6 +5,7 @@ import { CliError, type Ctx } from '../context.js';
 import { ask, BACK, choose, liveScreen, notice, setStatusLine } from '../ui/prompt.js';
 import { columns, errorLine, fit, successLine, withSpinner } from '../ui/term.js';
 import { hostRoom, joinRoom } from './room.js';
+import { onRelease } from './update.js';
 
 /** Tempo para um pedido chegar a quem está com o KINO aberto. */
 const DELIVERY_TIMEOUT_MS = 12_000;
@@ -42,11 +43,11 @@ export function pendingRequests(ctx: Ctx): number {
   return ctx.engine.friends.list.filter((f) => f.status === 'received').length;
 }
 
-/** Aborta quando chega um convite ou pedido, para o menu aberto mostrar na hora. */
-export function wakeOnFriends(ctx: Ctx): { signal: AbortSignal; dispose: () => void } {
+/** Aborta quando chega um convite, pedido ou versão nova, para o menu aberto mostrar na hora. */
+export function wakeOnNews(ctx: Ctx): { signal: AbortSignal; dispose: () => void } {
   const controller = new AbortController();
   const wake = (): void => controller.abort();
-  const offs = [ctx.engine.friends.on('invite', wake), ctx.engine.friends.on('request', wake)];
+  const offs = [ctx.engine.friends.on('invite', wake), ctx.engine.friends.on('request', wake), onRelease(wake)];
   return { signal: controller.signal, dispose: () => offs.forEach((off) => off()) };
 }
 

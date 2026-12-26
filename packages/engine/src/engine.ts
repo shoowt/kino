@@ -54,12 +54,13 @@ export class KinoEngine {
       idleTimeoutMs: this.config.torrentIdleTimeoutMs,
     });
     this.streamServer = new StreamServer(this.torrents, { host: this.config.streamHost, port: this.config.streamPort });
-    this.links = new LinkResolver(this.config.dataDir, this.config.nodePath);
+    this.links = new LinkResolver(this.config.dataDir, this.config.nodePath, this.config.extractor);
     const mpv = new MpvController({
       mpvPath: this.config.mpvPath,
       extraArgs: this.config.mpvExtraArgs,
       fullscreen: this.config.mpvFullscreen,
       window: this.config.mpvWindow,
+      launcher: this.config.mpvLauncher,
       preferredSubtitleLangs: this.config.preferredSubtitleLangs,
       telemetryIntervalMs: this.config.telemetryIntervalMs,
       compat: new CompatMode(path.join(this.config.dataDir, 'mpv-compat.json'), this.config.mpvCompat),
@@ -183,4 +184,7 @@ export { StreamServer } from './torrent/StreamServer.js';
 export { TorrentEngine, TorrentError } from './torrent/TorrentEngine.js';
 export { parseRangeHeader } from './torrent/range.js';
 export { setLogSink, type LogLevel } from './util/logger.js';
+export { findUpdate, type Release } from './updates.js';
+export { VERSION } from './version.js';
+export type { MpvProcess } from './mpv/MpvController.js';
 export { locateMpv } from './mpv/locateMpv.js';

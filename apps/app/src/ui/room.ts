@@ -31,10 +31,10 @@ function screenText(): string {
     return `<p>${esc(stage.message ?? PHASES.failed)}</p><div class="acts">${queue.length > 0 && room?.role !== 'guest' ? '<button class="main" data-do="next">Ir para o próximo da fila</button>' : ''}<button class="quietline" data-do="home">Escolher outro vídeo</button></div>`;
   }
   if (room?.canReopen) return '<p>Você fechou o vídeo, mas a sala continua assistindo.</p><button class="main" data-do="reopen">Voltar a assistir</button>';
-  const shareButton = room ? '<button class="quietline" data-do="share">Compartilhar tela</button>' : '';
-  if (room?.role === 'guest') return `<p>Esperando quem criou a sala escolher o que assistir. Você pode colar um link na fila${room.canShare ? ' ou compartilhar sua tela' : ''}.</p>${room.canShare ? shareButton : ''}`;
+  const shareButton = room?.canShare ? '<button class="quietline" data-do="share">Compartilhar tela</button>' : '';
+  if (room?.role === 'guest') return `<p>Esperando quem criou a sala escolher o que assistir. Você pode colar um link na fila${room.canShare ? ' ou compartilhar sua tela' : ''}.</p>${shareButton}`;
   if (queue.length > 0) return '<p>Há vídeos esperando na fila.</p><button class="main" data-do="play-queue">Tocar a fila</button>';
-  return `<p>Escolha um filme no catálogo ou cole um link ao lado para começar.</p><div class="acts"><button class="main" data-do="home">Ver o catálogo</button>${shareButton}</div>`;
+  return `<p>Escolha um filme no catálogo ou cole um link na fila para começar.</p><div class="acts"><button class="main" data-do="home">Ver o catálogo</button>${shareButton}</div>`;
 }
 
 /** A fila só ocupa espaço quando tem algo a mostrar; `null` deixa o KINO decidir. */
@@ -120,7 +120,7 @@ actions.room = () => go('room');
 actions['toggle-queue'] = () => {
   queueWanted = !queueOpen();
   screens.room.update!();
-  if (queueWanted) $('#link')?.focus();
+  if (queueWanted && matchMedia('(hover: hover)').matches) $('#link')?.focus();
 };
 actions.stop = () => attempt(() => call('stop'));
 actions.next = () => attempt(() => call('next'));

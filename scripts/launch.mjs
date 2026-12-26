@@ -244,7 +244,7 @@ async function openApp() {
 function update() {
   const env = { ...process.env, KINO_DIR: ROOT };
   const result = WINDOWS
-    ? spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'install.ps1')], { stdio: 'inherit', env })
+    ? spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "& (Join-Path $env:KINO_DIR 'install.ps1'); exit $LASTEXITCODE"], { stdio: 'inherit', env })
     : spawnSync('sh', [path.join(ROOT, 'install.sh')], { stdio: 'inherit', env });
   process.exit(result.status ?? 1);
 }

@@ -1,7 +1,8 @@
 {
   "name": "kino",
   "private": true,
-  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "version": "0.2.0",
   "description": "KINO — media center de terminal compatível com addons do Stremio.",
   "type": "module",
   "workspaces": [
