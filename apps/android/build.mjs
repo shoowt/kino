@@ -99,6 +99,33 @@ function withoutApiRequest(library, name, known) {
   return library;
 }
 
+/** Cores em `oklch` viram `rgb`, com o tom padrão do KINO, para navegadores que ainda não as conhecem. */
+function toRgb(lightness, chroma, hue) {
+  const [a, b] = [chroma * Math.cos((hue * Math.PI) / 180), chroma * Math.sin((hue * Math.PI) / 180)];
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
+    .map((v) => Math.round(255 * Math.min(1, Math.max(0, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055))));
+}
+function forOldBrowsers(css) {
+  const [hue, chroma] = [215, 0.04];
+  const variables = {};
+  const colored = css
+    .replace(/calc\(var\(--c\) \* ([\d.]+)\)/g, (_, factor) => String(chroma * factor))
+    .replace(/var\(--h\)/g, String(hue))
+    // Cada pessoa tem a sua cor, escolhida na hora: o tom mais próximo em `hsl`.
+    .replace(/oklch\((\.\d+) \.\d+ (var\(--p(?:, 215)?\))\)/g, (_, light, own) => `hsl(${own}, 65%, ${Math.round(light * 88)}%)`)
+    .replace(/oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)/g, (_, ...parts) => `rgb(${toRgb(...parts.map(Number)).join(', ')})`)
+    .replace(/(--[\w-]+): rgb\(([^)]+)\)/g, (all, name, value) => ((variables[name] ??= value), all))
+    .replace(/color-mix\(in oklch, var\((--[\w-]+)\) (\d+)%, transparent\)/g, (_, name, share) => `rgba(${variables[name]}, ${share / 100})`);
+  if (/oklch|color-mix/.test(colored)) throw new Error(`Cor sem versão para navegadores antigos: ${/.*(?:oklch|color-mix).*/.exec(colored)[0].trim()}`);
+  return colored
+    .replace(/([\s{;])translate: none/g, '$1transform: none')
+    .replace(/([\s{;])translate: (\S+) ([^;}]+?)(\s*[;}])/g, '$1transform: translate($2, $3)$4')
+    .replace(/transition: ([^;}]*)\btranslate\b/g, 'transition: $1transform');
+}
+
 const [node, mpv] = await Promise.all(PACKS.map(fetchPack));
 fs.rmSync(OUT, { recursive: true, force: true });
 
@@ -107,6 +134,7 @@ fs.mkdirSync(web, { recursive: true });
 const app = path.join(ROOT, 'apps/app');
 for (const name of ['index.html', 'controls.html', 'kino.css', 'controls.css', 'archivo.woff2']) fs.copyFileSync(path.join(app, 'ui', name), path.join(web, name));
 for (const name of fs.readdirSync(path.join(app, 'dist/ui'))) if (name.endsWith('.js')) fs.copyFileSync(path.join(app, 'dist/ui', name), path.join(web, name));
+for (const name of ['kino.css', 'controls.css']) fs.writeFileSync(path.join(web, name.replace('.css', '-antigo.css')), forOldBrowsers(fs.readFileSync(path.join(app, 'ui', name), 'utf8')));
 fs.copyFileSync(path.join(HERE, 'src/bridge.js'), path.join(web, 'bridge.js'));
 
 await build({

@@ -116,7 +116,7 @@ function serveFile(name: string, response: http.ServerResponse): void {
     return;
   }
   const type = path.extname(name);
-  if (type === '.html') content = content.toString('utf8').replace('<link ', '<script src="bridge.js"></script>\n<link ');
+  if (type === '.html') content = content.toString('utf8').replace('<html ', process.env.KINO_TV ? '<html data-tv ' : '<html ').replace('<link ', '<script src="bridge.js"></script>\n<link ');
   response.writeHead(200, { 'Content-Type': TYPES[type]!, 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }).end(content);
 }
 

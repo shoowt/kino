@@ -1,6 +1,19 @@
 /* Liga as páginas do KINO ao motor, no lugar da ponte do Electron. */
 (() => {
-  if (!CSS.supports('color', 'oklch(0.5 0.1 80)')) {
+  const chrome = Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 999);
+  if (chrome < 111) {
+    // Aparelhos de TV costumam ter o navegador interno mais antigo: usam as cores já calculadas.
+    addEventListener('DOMContentLoaded', () => document.documentElement.classList.add('antigo'));
+    new MutationObserver((_, observer) => {
+      const styles = document.querySelectorAll('link[rel=stylesheet]:not([data-antigo])');
+      for (const style of styles) {
+        style.dataset.antigo = '';
+        style.href = style.getAttribute('href').replace('.css', '-antigo.css');
+      }
+      if (document.body) observer.disconnect();
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  if (chrome < 92) {
     addEventListener('DOMContentLoaded', () => {
       document.body.style.cssText = 'display:block;padding:32px;background:#0d2a33;color:#fff;font:20px sans-serif';
       document.body.textContent = 'Este aparelho está com o navegador interno antigo. Na Play Store, atualize o "Android System WebView" e o Chrome, e abra o KINO de novo.';

@@ -5,9 +5,11 @@ import { runShortcut, shortcut } from './keys.js';
 import { $, call, listen } from './lib.js';
 import { openParty, paintInvites, paintParty, paintRow } from './people.js';
 import { addLink, dim } from './room.js';
+import * as remote from './remote.js';
 import { followShare, onShareChange, onSignal, onSound, onSounds, placeScreen, shareKey, watching } from './share.js';
 import { actions, attempt, fitSigns, forms, go, isLink, live, place, render, say, screens } from './shell.js';
 import { reloadSources } from './title.js';
+import { closeList, fillScreen, forget } from './tv.js';
 import { paintUpdate } from './update.js';
 
 const find = $<HTMLInputElement>('#q')!;
@@ -44,6 +46,7 @@ function update(): void {
   placeScreen();
   dim();
   trackVideo();
+  fillScreen();
 }
 
 listen({
@@ -87,10 +90,14 @@ document.addEventListener('click', (event) => {
   if (!button) return;
   const before = place.screen;
   void actions[button.dataset.do!]?.(button.dataset.arg ?? '', button);
-  if (place.screen !== before) update();
+  if (place.screen === before) return;
+  if (place.screen !== 'home') forget(place.screen);
+  update();
 });
 document.addEventListener('submit', (event) => {
   event.preventDefault();
+  // Fecha o teclado da TV, e o foco vai para o que apareceu.
+  if (remote.active && !document.querySelector('dialog[open]')) (document.activeElement as HTMLElement | null)?.blur();
   const form = event.target as HTMLFormElement;
   void forms[form.dataset.form ?? '']?.(form);
   update();
@@ -128,14 +135,16 @@ document.addEventListener('keydown', (event) => {
 /** Botão de voltar do Android: desfaz uma coisa por vez; sem nada a desfazer, o sistema sai do KINO. */
 addEventListener('kino-back', (event) => {
   const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
-  if (dialog) dialog.close();
+  if (closeList()) {
+    // Só a lista de opções fecha.
+  } else if (dialog) dialog.close();
   else if (live.world.fullscreen) void call('fullscreen', false);
   else if (!$('#party')!.hidden) openParty(false);
-  else if (place.screen !== 'home' || find.value) {
-    find.value = '';
+  else if (place.screen !== 'home') {
     go('home');
     update();
-  } else return;
+  } else if (find.value) void actions.home!('', find);
+  else return;
   event.preventDefault();
 });
 addEventListener('resize', () => {

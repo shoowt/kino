@@ -60,7 +60,7 @@ function nowLine(): string {
   return `<div><b>${esc(stage.title)}</b> <span>${esc(notes.join(', '))}</span></div>
     ${waiting.length > 0 ? '<button class="quietline" data-do="skip-wait">Começar sem esperar</button>' : ''}
     ${stage.inPage && hasNext ? '<button class="quietline" data-do="next">Próximo</button>' : ''}
-    ${room?.canShare ? '<button class="quiet" data-do="share">Compartilhar tela</button>' : ''}${queueButton()}<button class="quiet" data-do="stop">${room && room.role === 'host' && room.people.length > 1 ? 'Parar para todos' : 'Parar'}</button>`;
+    ${room?.canShare ? '<button class="quiet" data-do="share">Compartilhar tela</button>' : ''}<button class="quietline by-remote" data-do="full">Tela cheia</button>${queueButton()}<button class="quiet" data-do="stop">${room && room.role === 'host' && room.people.length > 1 ? 'Parar para todos' : 'Parar'}</button>`;
 }
 
 function queueList(): string {
@@ -117,6 +117,7 @@ export async function addLink(url: string): Promise<boolean> {
 }
 
 actions.room = () => go('room');
+actions.full = () => attempt(() => call('fullscreen', true));
 actions['toggle-queue'] = () => {
   queueWanted = !queueOpen();
   screens.room.update!();

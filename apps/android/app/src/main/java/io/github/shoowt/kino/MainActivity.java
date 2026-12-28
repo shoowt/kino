@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -221,6 +222,7 @@ public final class MainActivity extends Activity implements Core.Screen {
     private void arrange() {
         if (box == null || content.equals("none")) {
             stage.setVisibility(View.GONE);
+            focusLayer();
             return;
         }
         float scale = getResources().getDisplayMetrics().density;
@@ -238,6 +240,13 @@ public final class MainActivity extends Activity implements Core.Screen {
         controls.setVisibility(mpv || box.optBoolean("mini") ? View.VISIBLE : View.GONE);
         if (page != null) page.setVisibility(mpv ? View.GONE : View.VISIBLE);
         stage.setVisibility(View.VISIBLE);
+        focusLayer();
+    }
+
+    /** Em tela cheia, as teclas do controle remoto vão para os controles do vídeo; fora dela, para a interface. */
+    private void focusLayer() {
+        WebView target = fullscreen && stage.getVisibility() == View.VISIBLE && content.equals("mpv") ? controls : main;
+        if (!target.hasFocus()) target.requestFocus();
     }
 
     private void openPage(String url) {
@@ -245,6 +254,8 @@ public final class MainActivity extends Activity implements Core.Screen {
         pageUrl = url;
         page = createWeb(false);
         page.setBackgroundColor(Color.BLACK);
+        // Na TV, quem recebe as teclas é a interface, que comanda o YouTube.
+        if (Core.isTv(this)) page.setFocusable(false);
         stage.addView(page, 1);
         page.loadUrl(url);
         arrange();
@@ -276,6 +287,7 @@ public final class MainActivity extends Activity implements Core.Screen {
         if (getResources().getConfiguration().smallestScreenWidthDp < PHONE_WIDTH) {
             setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
+        focusLayer();
         core.send("fullscreen", "on", on);
     }
 
@@ -312,9 +324,26 @@ public final class MainActivity extends Activity implements Core.Screen {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        main.evaluateJavascript("Boolean(window.kinoBack && window.kinoBack())", handled -> {
-            if (!"true".equals(handled)) moveTaskToBack(true);
+        if (controls.hasFocus()) goBack(controls, () -> goBack(main, () -> moveTaskToBack(true)));
+        else goBack(main, () -> moveTaskToBack(true));
+    }
+
+    private static void goBack(WebView web, Runnable otherwise) {
+        web.evaluateJavascript("Boolean(window.kinoBack && window.kinoBack())", handled -> {
+            if (!"true".equals(handled)) otherwise.run();
         });
+    }
+
+    /** O OK dos controles remotos chega como tecla própria, e avançar e voltar como teclas de mídia. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        int same = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_NUMPAD_ENTER ? KeyEvent.KEYCODE_ENTER
+            : key == KeyEvent.KEYCODE_MEDIA_REWIND && fullscreen ? KeyEvent.KEYCODE_DPAD_LEFT
+            : key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && fullscreen ? KeyEvent.KEYCODE_DPAD_RIGHT : key;
+        if (same == key) return super.dispatchKeyEvent(event);
+        return super.dispatchKeyEvent(new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), same, event.getRepeatCount(),
+            event.getMetaState(), event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource()));
     }
 
     @Override

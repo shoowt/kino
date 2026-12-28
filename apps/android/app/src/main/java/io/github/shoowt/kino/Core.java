@@ -1,5 +1,6 @@
 package io.github.shoowt.kino;
 
+import android.app.UiModeManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -7,6 +8,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -105,6 +107,7 @@ final class Core {
             String[] settings = {
                 "KINO_KEY=" + key, "KINO_PORT=" + port, "KINO_WEB=" + new File(home, "web"), "KINO_FILES=" + context.getFilesDir(),
                 "KINO_DATA_DIR=" + data, "HOME=" + context.getFilesDir(), "TMPDIR=" + cache, "KINO_STREAM_PORT=0",
+                "KINO_TV=" + (isTv(context) ? "1" : ""),
             };
             new Thread(this::listen, "mensagens").start();
             int code = Native.runNode(new String[] {"node", "--no-deprecation", new File(home, "main.cjs").getPath()}, settings);
@@ -142,6 +145,15 @@ final class Core {
             byte[] block = new byte[64 * 1024];
             for (int read; (read = input.read(block)) > 0; ) output.write(block, 0, read);
         }
+    }
+
+    /** Aparelho ligado a uma TV: usado de longe, com controle remoto. */
+    static boolean isTv(Context context) {
+        UiModeManager mode = context.getSystemService(UiModeManager.class);
+        PackageManager features = context.getPackageManager();
+        return mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION
+            || features.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            || !features.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
     }
 
     private static File[] list(File dir) {

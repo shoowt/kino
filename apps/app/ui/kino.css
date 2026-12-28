@@ -27,6 +27,17 @@ ol, ul { list-style: none; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
 :focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+/* controle remoto: o foco é visto do sofá */
+.remote :focus { outline: 3px solid var(--ink); outline-offset: 3px; }
+.remote #view:focus, .remote dialog:focus, .remote .poster:focus { outline: none; }
+.remote .poster:focus img { translate: 0 -5px; box-shadow: 0 0 0 3px var(--base), 0 0 0 7px var(--ink), 0 14px 28px rgb(0 0 0 / .5); }
+/* a TV não tem galeria de fotos */
+[data-tv] label.file { display: none; }
+.by-remote { display: none; }
+.remote .by-remote { display: inline-block; }
+.options { width: min(420px, 90vw); max-height: 80vh; padding: 12px; overflow-y: auto; }
+.options button { display: block; width: 100%; padding: 12px 16px; border-radius: 8px; text-align: left; }
+.options button[aria-pressed=true] { box-shadow: inset 3px 0 var(--lamp); font-weight: 700; }
 #view:focus-visible { outline: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 

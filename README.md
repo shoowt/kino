@@ -38,6 +38,8 @@ curl -fsSL https://raw.githubusercontent.com/shoowt/kino/main/install.sh | sh
 
 **Android** (8.0 ou mais novo): baixe o [kino-android.apk](https://github.com/shoowt/kino/releases/latest/download/kino-android.apk) no aparelho e abra o arquivo. O Android pede para permitir a instalação por esse navegador; depois disso, não precisa instalar mais nada. Veja [o que muda no Android](#android).
 
+**TV box, Android TV e Fire TV**: é o mesmo APK, e o KINO inteiro funciona pelo controle remoto. Veja [como instalar na TV](#na-tv).
+
 Prefere clonar? Dá no mesmo, e a preparação acontece na primeira vez que abrir:
 
 ```bash
@@ -228,6 +230,20 @@ Bom saber:
 - **Links**: abrem os do YouTube e os diretos de arquivos (`.mp4`, `.m3u8`). Os outros sites precisam do `yt-dlp`, que só funciona no computador.
 - Torrent usa a sua internet como qualquer download: no celular, prefira o Wi-Fi.
 - Os convites de amigos chegam com o KINO aberto ou em uma sala. O Android pode fechar o app parado em segundo plano.
+
+### Na TV
+
+Pelo aplicativo **Downloader** (da AFTVnews, grátis na loja da TV):
+
+1. Nas configurações da TV, permita que o Downloader instale aplicativos. No Android TV, fica em **Segurança e restrições**; no Fire TV, em **Opções do desenvolvedor**.
+2. Abra o Downloader e digite o endereço `github.com/shoowt/kino/releases/latest/download/kino-android.apk`.
+3. Quando o download terminar, escolha **Instalar**.
+
+Com o controle remoto:
+
+- As **setas** andam pela tela, **OK** aperta e **Voltar** desfaz. OK em um campo abre o teclado da TV.
+- **No vídeo**, que abre em tela cheia, OK pausa, as setas para os lados pulam 10 segundos e a seta para cima ou para baixo mostra os botões, com áudio e legendas.
+- Em aparelhos com o navegador interno antigo, o KINO usa cores mais simples. Se ele pedir, atualize o **Android System WebView** na Play Store.
 
 ## Configuração (variáveis de ambiente)
 

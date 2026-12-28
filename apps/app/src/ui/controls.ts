@@ -1,8 +1,11 @@
 import type { PlayerView, World } from '../api.js';
 import { runShortcut, shortcut, type Shortcut } from './keys.js';
 import { $, call, clock, esc, listen, message, toaster } from './lib.js';
+import * as remote from './remote.js';
 
 const IDLE_MS = 2_600;
+/** Com o controle remoto, andar entre os botões leva mais tempo. */
+const REMOTE_IDLE_MS = 4_500;
 /** Espera para saber se o clique é duplo, que abre a tela cheia. */
 const DOUBLE_CLICK_MS = 230;
 const DOUBLE_TAP_MS = 300;
@@ -43,8 +46,11 @@ function wake(): void {
   clearTimeout(idleTimer);
   idleTimer = window.setTimeout(() => {
     if (HOVERS.matches && panel.matches(':hover')) wake();
-    else if (tracks.hidden && !dragging && player?.status === 'playing') document.body.classList.add('idle');
-  }, IDLE_MS);
+    else if (tracks.hidden && !dragging && player?.status === 'playing') {
+      document.body.classList.add('idle');
+      if (remote.active) (document.activeElement as HTMLElement | null)?.blur();
+    }
+  }, remote.active ? REMOTE_IDLE_MS : IDLE_MS);
 }
 
 function closeTracks(): void {
@@ -54,7 +60,7 @@ function closeTracks(): void {
 
 function paintTime(position: number): void {
   const duration = player?.duration ?? 0;
-  $('#time')!.textContent = duration ? `${clock(position)} / ${clock(duration)}` : clock(position);
+  $('#time')!.textContent = player?.live ? 'AO VIVO' : duration ? `${clock(position)} / ${clock(duration)}` : clock(position);
   const at = duration ? (position / duration) * 100 : 0;
   seek.style.setProperty('--at', `${at}%`);
   seek.style.setProperty('--loaded', `${duration ? Math.min(100, at + ((player?.ahead ?? 0) / duration) * 100) : 0}%`);
@@ -87,12 +93,15 @@ function paint(): void {
         : player?.status === 'buffering' || player?.status === 'loading'
           ? 'Carregando'
           : player?.status === 'ended'
-            ? world.hasNext
+            ? player.live
+              ? 'O canal parou de transmitir. Aperte play para tentar de novo.'
+              : world.hasNext
               ? 'Fim. Aperte Próximo para continuar.'
               : 'Fim'
             : '';
   center.hidden = text === '';
   center.textContent = text;
+  document.body.classList.toggle('live', player?.live === true);
   if (!player) return;
   const stopped = player.paused || player.status === 'ended';
   setButton('toggle', stopped ? 'play' : 'pause', stopped ? 'Continuar' : 'Pausar', 'espaço');
@@ -138,7 +147,7 @@ document.documentElement.addEventListener('mouseleave', () => {
 /** Um toque mostra ou esconde os controles; dois toques num dos lados pulam 10 segundos. */
 function tap(event: MouseEvent): void {
   const side = event.clientX < innerWidth / 3 ? -1 : event.clientX > (innerWidth * 2) / 3 ? 1 : 0;
-  const double = side !== 0 && side === lastTap.side && event.timeStamp - lastTap.at < DOUBLE_TAP_MS;
+  const double = side !== 0 && !player?.live && side === lastTap.side && event.timeStamp - lastTap.at < DOUBLE_TAP_MS;
   lastTap = { at: event.timeStamp, side };
   if (double) {
     say(side < 0 ? '10 s para trás' : '10 s para a frente');
@@ -180,6 +189,7 @@ document.addEventListener('click', (event) => {
     tracks.hidden = !tracks.hidden;
     openTracks.setAttribute('aria-expanded', String(!tracks.hidden));
     wake();
+    if (remote.active && !tracks.hidden) (tracks.querySelector<HTMLElement>('[aria-pressed=true]') ?? remote.targets(tracks)[0])?.focus();
   }
 });
 const peek = $('#peek')!;
@@ -214,7 +224,64 @@ volume.addEventListener('input', () => {
   volume.style.setProperty('--at', `${(Number(volume.value) / 130) * 100}%`);
   run(call('command', { type: 'setVolume', volume: Number(volume.value) }));
 });
+/** Setas e OK do controle remoto. Com os controles escondidos, os lados pulam no vídeo e OK pausa. */
+function steer(event: KeyboardEvent): boolean {
+  const to = remote.direction(event);
+  if (!remote.supported || (!to && event.key !== 'Enter')) return false;
+  const focused = document.activeElement as HTMLElement;
+  const skip = (): void => {
+    if (!player?.live) run(runShortcut(to === 'left' ? 'back' : 'ahead', world, player));
+  };
+  if (!tracks.hidden) {
+    const from = tracks.contains(focused) ? focused : null;
+    if (!to) return !from;
+    const options = remote.targets(tracks);
+    const next = from ? remote.nearest(from.getBoundingClientRect(), to, options.filter((option) => option !== from)) : options[0];
+    if (next) remote.focus(next, event.repeat);
+    return true;
+  }
+  const hidden = document.body.classList.contains('idle');
+  wake();
+  if (hidden || !panel.contains(focused)) {
+    if (to === 'left' || to === 'right') {
+      skip();
+      if (!seek.disabled && !player?.live) seek.focus();
+    } else {
+      $('#toggle')!.focus();
+      if (!to && !event.repeat) run(runShortcut('toggle', world, player));
+    }
+    return true;
+  }
+  if (focused === seek) {
+    if (to === 'left' || to === 'right') skip();
+    else if (!to) run(runShortcut('toggle', world, player));
+    else if (to === 'down') $('#toggle')!.focus();
+    return true;
+  }
+  if (!to) return false;
+  if (to === 'up' && !player?.live && !seek.disabled) seek.focus();
+  const buttons = remote.targets($('.buttons')!).filter((button) => button !== volume);
+  if (to === 'left' || to === 'right') buttons[buttons.indexOf(focused) + (to === 'left' ? -1 : 1)]?.focus();
+  return true;
+}
+/** Botão de voltar: fecha as faixas e esconde os controles, antes de sair da tela cheia. */
+addEventListener('kino-back', (event) => {
+  if (!tracks.hidden) {
+    closeTracks();
+    openTracks.focus();
+  } else if (remote.active && !document.body.classList.contains('idle') && player?.status === 'playing' && panel.contains(document.activeElement)) {
+    document.body.classList.add('idle');
+    (document.activeElement as HTMLElement).blur();
+  } else return;
+  event.preventDefault();
+});
 document.addEventListener('keydown', (event) => {
+  if (steer(event)) {
+    event.preventDefault();
+    return;
+  }
+  // O OK do controle já aperta o botão focado.
+  if (remote.supported && event.key === 'Enter') return;
   const name = shortcut(event);
   if (!name) return;
   if (name === 'leave-fullscreen' && !tracks.hidden) {

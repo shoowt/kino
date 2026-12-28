@@ -154,6 +154,9 @@ screens.home = {
   render() {
     void tint(null);
     const { featured, list, query } = state;
+    // De volta aos resultados, o campo mostra o que foi buscado.
+    const field = $<HTMLInputElement>('#q')!;
+    if (query && !field.value) field.value = query;
     const on = (yes: boolean): string => `aria-pressed="${yes}"`;
     const tabs = state.lists.slice(0, MAX_TABS);
     const rest = state.lists.slice(MAX_TABS);
