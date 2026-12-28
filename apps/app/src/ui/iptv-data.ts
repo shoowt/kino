@@ -46,7 +46,7 @@ export const isChannel = (card: TitleCard): boolean => CHANNEL_TYPES.includes(ca
 let changed: (section: Section) => void = () => undefined;
 export const onSection = (listener: typeof changed): void => void (changed = listener);
 
-/** “📺 Canais · Abertos, DiretoFlix BR” vira “Abertos”: a seção já diz que são canais. */
+/** “📺 Canais · Abertos, Meu Addon” vira “Abertos”: a seção já diz que são canais. */
 function clean(list: CatalogList, type: string): List {
   const comma = list.name.lastIndexOf(', ');
   const [whole, addon] = comma > 0 ? [list.name.slice(0, comma), list.name.slice(comma + 2)] : [list.name, ''];
