@@ -14,6 +14,9 @@ const PHASES: Record<Stage['phase'], string> = {
   failed: 'Não foi possível abrir',
 };
 
+/** O que acontece enquanto o vídeo não aparece. */
+export const phaseText = (stage: Stage): string => (stage.phase === 'started' ? '' : (stage.message ?? PHASES[stage.phase]));
+
 /** Troca o conteúdo só quando muda, para não perder o foco nem piscar. */
 function set(selector: string, html: string): void {
   const element = $(selector);

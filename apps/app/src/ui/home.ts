@@ -1,5 +1,6 @@
 import type { CatalogList, TitleCard } from '../api.js';
 import { $, call, esc, message } from './lib.js';
+import { isTv } from './remote.js';
 import { actions, genre, go, image, isLink, place, poster, render, screens, tint, view } from './shell.js';
 import { openTitle } from './title.js';
 
@@ -130,6 +131,8 @@ export function search(text: string): void {
   }, SEARCH_DELAY_MS);
 }
 
+export const searching = (): boolean => state.query !== '';
+
 /** Um addon entrou ou saiu: as listas podem ter mudado. */
 export function reloadHome(): void {
   if (!state.query) void loadLists();
@@ -182,7 +185,7 @@ screens.home = {
   },
 };
 
-const find = (id: string): TitleCard | null => [...state.results, ...state.items].find((i) => i.id === id) ?? (state.featured?.id === id ? state.featured : null);
+export const find = (id: string): TitleCard | null => [...state.results, ...state.items].find((i) => i.id === id) ?? (state.featured?.id === id ? state.featured : null);
 
 actions.home = () => {
   $<HTMLInputElement>('#q')!.value = '';
@@ -222,4 +225,5 @@ document.addEventListener('change', (event) => {
   } else if (select.id === 'more-lists' && select.value) void actions.list!(select.value, select);
 });
 
-void loadLists();
+// Na TV, quem carrega os catálogos é `iptv-data.ts`.
+if (!isTv) void loadLists();

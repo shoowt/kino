@@ -116,7 +116,11 @@ function serveFile(name: string, response: http.ServerResponse): void {
     return;
   }
   const type = path.extname(name);
-  if (type === '.html') content = content.toString('utf8').replace('<html ', process.env.KINO_TV ? '<html data-tv ' : '<html ').replace('<link ', '<script src="bridge.js"></script>\n<link ');
+  if (type === '.html') {
+    content = content.toString('utf8').replace('<link ', '<script src="bridge.js"></script>\n<link ');
+    // A TV tem interface própria, no estilo dos players de IPTV; celular e tablet usam a do computador.
+    if (process.env.KINO_TV) content = content.replace('<html ', '<html data-tv ').replace('</head>', '<link rel="stylesheet" href="iptv.css">\n</head>');
+  }
   response.writeHead(200, { 'Content-Type': TYPES[type]!, 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }).end(content);
 }
 

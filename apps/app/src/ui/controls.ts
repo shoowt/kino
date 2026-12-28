@@ -28,6 +28,8 @@ let clickTimer = 0;
 let wasIdle = false;
 let lastTap = { at: 0, side: 0 };
 
+if (remote.supported) for (const button of document.querySelectorAll<HTMLElement>('[data-tip]')) button.dataset.tip = button.dataset.tip!.replace(/ \(.+\)$/, '');
+
 /** Troca o ícone e o nome de um botão. */
 function setButton(id: string, icon: string, label: string, key: string): void {
   const button = $(`#${id}`)!;
@@ -35,10 +37,12 @@ function setButton(id: string, icon: string, label: string, key: string): void {
   button.dataset.icon = icon;
   button.querySelector('use')!.setAttribute('href', `#i-${icon}`);
   button.setAttribute('aria-label', label);
-  button.dataset.tip = `${label} (${key})`;
+  // As teclas são do teclado do computador.
+  button.dataset.tip = remote.supported ? label : `${label} (${key})`;
 }
 
-const isMini = (): boolean => innerHeight < 160;
+/** Na TV, os botões só aparecem em tela cheia: fora dela, o controle anda na interface. */
+const isMini = (): boolean => innerHeight < 160 || (remote.isTv && !world.fullscreen);
 const run = (action: Promise<unknown>): void => void action.catch((err: unknown) => say(message(err)));
 
 function wake(): void {
@@ -79,7 +83,13 @@ function paintTracks(): void {
   tracks.innerHTML = html;
 }
 
+/** Na TV, o nome do que está passando aparece junto com os botões. */
+const what = document.createElement('p');
+what.className = 'what';
+if (remote.isTv) panel.prepend(what);
+
 function paint(): void {
+  what.textContent = world.stage?.title ?? '';
   document.body.classList.toggle('mini', isMini());
   setButton('full', world.fullscreen ? 'window' : 'full', world.fullscreen ? 'Sair da tela cheia' : 'Tela cheia', 'F');
   $('#next')!.hidden = !world.hasNext;
@@ -240,12 +250,21 @@ function steer(event: KeyboardEvent): boolean {
     if (next) remote.focus(next, event.repeat);
     return true;
   }
-  const hidden = document.body.classList.contains('idle');
+  const hidden = document.body.classList.contains('idle') || !panel.contains(focused);
+  if (hidden && remote.isTv && player?.live) {
+    // Num canal, como em qualquer TV: para cima e para baixo trocam, e OK mostra os botões.
+    if (to === 'up' || to === 'down') run(call('zap', to === 'up' ? 1 : -1));
+    else {
+      wake();
+      $('#toggle')!.focus();
+    }
+    return true;
+  }
   wake();
-  if (hidden || !panel.contains(focused)) {
-    if (to === 'left' || to === 'right') {
+  if (hidden) {
+    if ((to === 'left' || to === 'right') && !player?.live) {
       skip();
-      if (!seek.disabled && !player?.live) seek.focus();
+      if (!seek.disabled) seek.focus();
     } else {
       $('#toggle')!.focus();
       if (!to && !event.repeat) run(runShortcut('toggle', world, player));
@@ -276,6 +295,11 @@ addEventListener('kino-back', (event) => {
   event.preventDefault();
 });
 document.addEventListener('keydown', (event) => {
+  if (remote.isTv && /^(Channel|Page)(Up|Down)$/.test(event.key)) {
+    event.preventDefault();
+    run(call('zap', event.key.endsWith('Up') ? 1 : -1));
+    return;
+  }
   if (steer(event)) {
     event.preventDefault();
     return;

@@ -11,7 +11,8 @@ export const supported = 'kinoBack' in window;
 
 const root = document.documentElement;
 /** O controle foi a última coisa usada, e não o dedo. Numa TV, já começa assim. */
-export let active = supported && root.dataset.tv !== undefined;
+export const isTv = supported && root.dataset.tv !== undefined;
+export let active = isTv;
 const setActive = (on: boolean): void => {
   active = on;
   root.classList.toggle('remote', on);

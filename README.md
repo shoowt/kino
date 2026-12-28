@@ -239,10 +239,13 @@ Pelo aplicativo **Downloader** (da AFTVnews, grátis na loja da TV):
 2. Abra o Downloader e digite o endereço `github.com/shoowt/kino/releases/latest/download/kino-android.apk`.
 3. Quando o download terminar, escolha **Instalar**.
 
+Na TV, o KINO tem interface própria, no estilo dos players de IPTV, com o menu **Início**, **TV**, **Filmes** e **Séries**. Os canais vêm dos addons que você instalar.
+
 Com o controle remoto:
 
+- **Em TV**, escolha a categoria e o canal: OK abre o canal ao lado da lista e, de novo, em tela cheia. Lá, as setas para cima e para baixo trocam de canal, e OK mostra os botões.
 - As **setas** andam pela tela, **OK** aperta e **Voltar** desfaz. OK em um campo abre o teclado da TV.
-- **No vídeo**, que abre em tela cheia, OK pausa, as setas para os lados pulam 10 segundos e a seta para cima ou para baixo mostra os botões, com áudio e legendas.
+- **Nos filmes e séries**, que abrem em tela cheia, OK pausa, as setas para os lados pulam 10 segundos e a seta para cima ou para baixo mostra os botões, com áudio e legendas.
 - Em aparelhos com o navegador interno antigo, o KINO usa cores mais simples. Se ele pedir, atualize o **Android System WebView** na Play Store.
 
 ## Configuração (variáveis de ambiente)

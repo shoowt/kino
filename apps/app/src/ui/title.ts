@@ -140,7 +140,7 @@ screens.title = {
     const people = page?.cast.length
       ? `Com ${page.cast.slice(0, 5).join(', ')}.${page.director.length ? ` Direção de ${page.director.slice(0, 3).join(' e ')}.` : ''}`
       : '';
-    view.innerHTML = `<article class="film">${image(art).replace('<img', '<img class="still"').replace('class="still" class="broken"', 'class="still broken"')}<button class="quiet" data-do="back" style="margin-left:-10px">Voltar ao catálogo</button>
+    view.innerHTML = `<article class="film">${image(art).replace('<img', '<img class="still"').replace('class="still" class="broken"', 'class="still broken"')}<button class="quiet" data-do="back" style="margin-left:-10px">${place.from === 'tv' ? 'Voltar aos canais' : 'Voltar ao catálogo'}</button>
       <h1 class="sign">${esc(film.name)}</h1><p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join('')}</p><div class="sheet"><div>
         <p class="text">${esc(film.text)}</p><p class="people">${esc(people)}</p>${open.error ? `<p class="wait">${esc(open.error)}</p>` : ''}
         ${episodes(open)}
@@ -150,7 +150,7 @@ screens.title = {
   },
 };
 
-actions.back = () => go('home');
+actions.back = () => go(place.from);
 actions.play = () => play();
 actions.source = (id) => {
   if (!open) return;

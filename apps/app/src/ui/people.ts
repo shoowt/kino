@@ -35,7 +35,7 @@ export function paintRow(): void {
     if (html !== paintedRow) row.innerHTML = paintedRow = html;
     return;
   }
-  row.hidden = place.screen === 'room' || !stage;
+  row.hidden = place.screen === 'room' || place.screen === 'tv' || !stage;
   if (row.hidden || !stage) return;
   const html = `<div class="mini-player"><button class="thumb" data-video="mini" data-do="room" aria-label="Voltar ao player" ${stage.art ? `style="background-image:url('${esc(stage.art)}')"` : ''}></button>
     <div><b>${esc(stage.title)}</b><span>${esc(stage.subtitle ?? '')}</span></div></div>

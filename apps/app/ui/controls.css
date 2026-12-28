@@ -53,6 +53,9 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 15px; height:
 .remote #seek:focus::-webkit-slider-thumb { box-shadow: 0 0 0 4px var(--ink); }
 .remote [data-tip]:focus::after { display: block; opacity: 1; color: var(--ink); }
 .remote .tracks button:focus { outline-offset: -3px; }
+/* A folga é do nome de cada botão, que aparece acima dele; ao vivo, sem a barra de tempo no meio. */
+[data-tv] .live [data-tip]::after { bottom: calc(100% + 4px); }
+.what { margin-bottom: 34px; font-size: 26px; font-weight: 800; line-height: 1.1; }
 @media (hover: none) {
   [data-tip]::after { display: none; }
   body.controls { -webkit-tap-highlight-color: transparent; }

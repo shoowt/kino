@@ -390,6 +390,8 @@ export class Kino {
       this.push('openStage', null);
       this.host.focus();
     },
+    announce: (text) => this.push('notice', text),
+    zap: (step) => this.host.pushToMain('zap', step),
 
     addLink: async (url) => {
       await this.start();

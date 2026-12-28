@@ -200,6 +200,10 @@ export interface Api {
   /** Onde o vídeo aparece na janela; `null` esconde. */
   place(box: Box | null): void;
   openStage(): void;
+  /** Mostra um aviso curto, também sobre o vídeo. */
+  announce(text: string): void;
+  /** Na TV, passa para o canal seguinte (1) ou anterior (-1). */
+  zap(step: number): void;
   /** Traz o teclado para a janela principal; a camada sobre o vídeo não o recebe. */
   focus(): void;
 
@@ -253,6 +257,7 @@ export interface Pushes {
   /** Aviso curto na tela. */
   notice: string;
   openStage: null;
+  zap: number;
   sounds: Sounds;
   /** 10 ms do som escolhido. */
   sound: Uint8Array;

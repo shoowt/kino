@@ -1,0 +1,69 @@
+/* Interface da TV: menu com TV, Filmes e Séries. Só os aparelhos de TV carregam este arquivo. */
+
+/* menu */
+.brand { margin-right: 8px; }
+.sections { display: flex; gap: 2px; }
+.sections button { height: 40px; padding: 0 14px; border-radius: 20px; font-size: 17px; font-weight: 700; color: var(--soft); white-space: nowrap; }
+.sections [data-here] { background: var(--lamp); color: var(--lamp-ink); }
+.find { min-width: 0; margin-left: 10px; }
+
+/* início: três portas e um pouco do que há em cada uma */
+.lobby { padding: 12px 32px 40px; }
+.doors { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; height: 42vh; min-height: 210px; }
+.door { position: relative; overflow: hidden; padding: 0; border-radius: 14px; background: var(--raised); text-align: left; }
+.door > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% 20%; }
+.door::after { content: ''; position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, rgb(0 0 0 / .85)); }
+.door b { position: absolute; z-index: 1; left: 18px; bottom: 16px; font-size: 32px; font-weight: 850; font-stretch: 112%; line-height: 1; }
+.door:first-child b { font-size: 40px; }
+.logos { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: calc((100% - 12px) / 2.4); gap: 6px; padding: 6px; }
+.logos i { display: grid; place-items: center; min-width: 0; padding: 12px; border-radius: 8px; background: var(--base); }
+.logos img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+
+/* logo que não abriu: o nome no lugar */
+.guide img.broken, .lobby .tile img.broken, .logos img.broken { display: none; }
+:is(.tile span, .channel span, .logos i):has(img.broken)::before { content: attr(data-name); max-width: 100%; overflow: hidden; text-align: center; text-overflow: ellipsis; font-style: normal; font-size: 17px; font-weight: 800; line-height: 1.1; color: var(--soft); }
+.channel span:has(img.broken)::before { font-size: 11px; max-height: 24px; }
+
+.rail { margin-top: 26px; }
+.rail h2 { margin-bottom: 4px; font-size: 20px; font-weight: 750; }
+.rail h2 span { margin-left: 8px; font-size: 15px; font-weight: 500; color: var(--soft); }
+.strip { display: flex; gap: 16px; margin: 0 -32px; padding: 12px 32px 14px; overflow-x: auto; scrollbar-width: none; }
+.strip > * { flex: none; }
+.strip .poster { width: 132px; }
+.tile { width: 156px; padding: 0; text-align: left; }
+.tile span { display: grid; place-items: center; height: 88px; padding: 12px; border-radius: 10px; background: var(--raised); }
+.tile img { width: 100%; height: 64px; object-fit: contain; }
+.tile b { display: block; margin-top: 8px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote .tile:focus { outline: none; }
+.remote .tile:focus span { box-shadow: 0 0 0 3px var(--base), 0 0 0 7px var(--ink); }
+
+/* categorias */
+.cats { padding: 6px 10px 24px 24px; overflow-y: auto; scrollbar-width: none; }
+.cats button { display: block; width: 100%; min-height: 42px; padding: 8px 14px; border-radius: 8px; text-align: left; font-weight: 600; line-height: 1.25; color: var(--soft); }
+.cats button[aria-pressed=true] { background: var(--raised); color: var(--ink); box-shadow: inset 3px 0 var(--lamp); }
+.cats h2 { margin: 18px 14px 6px; font-size: 15px; font-weight: 750; }
+.remote .cats button:focus, .remote .channel:focus { outline: none; background: var(--ink); color: var(--deep); }
+
+/* filmes e séries */
+.shelves { height: 100%; display: grid; grid-template-columns: 218px minmax(0, 1fr); }
+.grid { overflow-y: auto; padding: 14px 32px 40px 18px; scrollbar-width: none; }
+.grid .posters { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 22px 16px; }
+.end { display: block; height: 1px; }
+
+/* canais: categorias, lista e o vídeo ao lado */
+.guide { height: 100%; display: grid; grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1.28fr); }
+.guide .cats { padding-left: 20px; }
+.channels { overflow-y: auto; padding: 6px 8px 24px; scrollbar-width: none; }
+.channels .wait { padding: 12px; }
+.channel { width: 100%; display: grid; grid-template-columns: 30px 58px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 54px; padding: 6px 12px 6px 8px; border-radius: 8px; text-align: left; }
+.channel i { font-style: normal; font-size: 14px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+.channel span { display: grid; place-items: center; width: 58px; height: 38px; padding: 4px; border-radius: 6px; background: var(--raised); }
+.channel img { width: 100%; height: 30px; object-fit: contain; }
+.channel b { font-weight: 600; line-height: 1.2; }
+.channel[data-on] { background: var(--raised); box-shadow: inset 3px 0 var(--lamp); }
+.remote .channel:focus i { color: inherit; }
+.remote .channel:focus span { background: var(--base); }
+.tuner { padding: 6px 32px 24px 14px; overflow-y: auto; scrollbar-width: none; }
+.tuner .screen { width: 100%; border-radius: 0; }
+.tuned { margin-top: 16px; }
+.tuned h1 { font-size: 28px; font-weight: 850; line-height: 1.05; margin-bottom: 14px; }

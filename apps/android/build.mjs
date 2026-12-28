@@ -132,9 +132,9 @@ fs.rmSync(OUT, { recursive: true, force: true });
 const web = path.join(OUT, 'assets/kino/web');
 fs.mkdirSync(web, { recursive: true });
 const app = path.join(ROOT, 'apps/app');
-for (const name of ['index.html', 'controls.html', 'kino.css', 'controls.css', 'archivo.woff2']) fs.copyFileSync(path.join(app, 'ui', name), path.join(web, name));
+for (const name of ['index.html', 'controls.html', 'kino.css', 'controls.css', 'iptv.css', 'archivo.woff2']) fs.copyFileSync(path.join(app, 'ui', name), path.join(web, name));
 for (const name of fs.readdirSync(path.join(app, 'dist/ui'))) if (name.endsWith('.js')) fs.copyFileSync(path.join(app, 'dist/ui', name), path.join(web, name));
-for (const name of ['kino.css', 'controls.css']) fs.writeFileSync(path.join(web, name.replace('.css', '-antigo.css')), forOldBrowsers(fs.readFileSync(path.join(app, 'ui', name), 'utf8')));
+for (const name of ['kino.css', 'controls.css', 'iptv.css']) fs.writeFileSync(path.join(web, name.replace('.css', '-antigo.css')), forOldBrowsers(fs.readFileSync(path.join(app, 'ui', name), 'utf8')));
 fs.copyFileSync(path.join(HERE, 'src/bridge.js'), path.join(web, 'bridge.js'));
 
 await build({

@@ -4,7 +4,9 @@ import { live, place, view, type Screen } from './shell.js';
 
 /** Onde o foco começa em cada tela, do mais ao menos provável. */
 const START: Record<Screen, string[]> = {
-  home: ['.bill .main', '.poster', '.tabs [aria-pressed=true]'],
+  home: ['.door', '.bill .main', '.poster', '.tabs [aria-pressed=true]'],
+  browse: ['.poster', '.wait button', '.cats [aria-pressed=true]'],
+  tv: ['.channel[data-on]', '.channel', '.wait button', '.cats [aria-pressed=true]'],
   title: ['.side .main:not(:disabled)', '.film [data-do=back]'],
   room: ['.empty button', '[data-do=full]', '.now button'],
   friends: ['button', 'input'],
@@ -16,7 +18,11 @@ const party = $('#party')!;
 const keyOf = (element: HTMLElement): string =>
   element.id ? `#${CSS.escape(element.id)}` : element.dataset.do ? `${element.matches('.poster') ? '.poster' : ''}[data-do="${CSS.escape(element.dataset.do)}"]${element.dataset.arg ? `[data-arg="${CSS.escape(element.dataset.arg)}"]` : ''}` : '';
 /** O último botão focado em cada tela, para voltar a ele depois que a tela é refeita. */
-const remembered = new Map<Screen, string>();
+const remembered = new Map<string, string>();
+/** Filmes e Séries usam a mesma tela, cada uma com o seu lugar. */
+const spot = (): string => (place.screen === 'browse' ? `browse/${place.section}` : place.screen);
+const paneSpot = (pane: HTMLElement): string => `${spot()}|${pane.dataset.pane}`;
+export const recall = (screen: Screen, key: string): void => void remembered.set(screen, key);
 /** O botão que o KINO focou sozinho; se surgir um melhor antes de a pessoa sair dele, passa para o melhor. */
 let chosen: HTMLElement | null = null;
 
@@ -30,7 +36,7 @@ function start(): void {
   if (!remote.active) return;
   const inside = scope();
   const wanted = dialog.open ? ['.main:not(:disabled)', 'input:not([type=file])', 'button'] : START[place.screen];
-  const known = dialog.open ? undefined : remembered.get(place.screen);
+  const known = dialog.open ? undefined : remembered.get(spot());
   for (const selector of [...(known ? [known] : []), ...wanted]) {
     const found = remote.targets(inside).find((element) => element.matches(selector));
     if (!found) continue;
@@ -38,6 +44,27 @@ function start(): void {
     if (found !== document.activeElement) remote.focus(found, true);
     return;
   }
+}
+
+/** Uma parte da tela está ao lado da outra, e não acima nem abaixo. */
+function beside(one: HTMLElement, other: HTMLElement): boolean {
+  const [a, b] = [one.getBoundingClientRect(), other.getBoundingClientRect()];
+  return Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) && (a.right <= b.left + 1 || b.right <= a.left + 1);
+}
+
+/** Por onde se entra em uma coluna: onde a pessoa estava, o que está escolhido ou o mais próximo. */
+function enter(pane: HTMLElement, from: DOMRect): HTMLElement | null {
+  const options = remote.targets(pane);
+  const known = remembered.get(paneSpot(pane));
+  const near = (element: HTMLElement): number => {
+    const box = element.getBoundingClientRect();
+    return Math.abs(box.top + box.bottom - from.top - from.bottom) + box.left / 100;
+  };
+  return (
+    options.find((element) => element.matches('.cats [data-do=category][aria-pressed=true]')) ??
+    (known ? options.find((element) => element.matches(known)) : undefined) ??
+    options.reduce<HTMLElement | null>((best, element) => (!best || near(element) < near(best) ? element : best), null)
+  );
 }
 
 function move(to: 'left' | 'right' | 'up' | 'down', quick: boolean): void {
@@ -51,7 +78,24 @@ function move(to: 'left' | 'right' | 'up' | 'down', quick: boolean): void {
   // Primeiro na mesma parte da tela: o que rolou para cima não fica atrás do topo.
   const parts = dialog.open ? [dialog] : overlay ? [party, $('.top')!] : [$('.top')!, $('#invites')!, party, view, $('#row')!];
   const own = parts.find((part) => part.contains(from));
-  const inside = own ? remote.nearest(box, to, remote.targets(own).filter((element) => element !== from)) : null;
+  const pane = from.closest<HTMLElement>('[data-pane]');
+  const sides = pane ? [...view.querySelectorAll<HTMLElement>('[data-pane]')].filter((other) => other !== pane && beside(pane, other)) : [];
+  if (pane) {
+    const within = remote.nearest(box, to, remote.targets(pane).filter((element) => element !== from));
+    if (within) {
+      remote.focus(within, quick);
+      return;
+    }
+    if (to === 'left' || to === 'right') {
+      const edge = pane.getBoundingClientRect();
+      const gap = (other: HTMLElement): number => (to === 'left' ? edge.left - other.getBoundingClientRect().right : other.getBoundingClientRect().left - edge.right);
+      const side = sides.filter((other) => gap(other) >= -1 && remote.targets(other).length > 0).sort((a, b) => gap(a) - gap(b))[0];
+      const next = side ? enter(side, box) : null;
+      if (next) remote.focus(next, quick);
+      return;
+    }
+  }
+  const inside = own ? remote.nearest(box, to, remote.targets(own).filter((element) => element !== from && !sides.some((side) => side.contains(element)))) : null;
   const onScreen = (element: HTMLElement): boolean => {
     const { top, bottom } = element.getBoundingClientRect();
     return top < innerHeight && bottom > 0;
@@ -112,9 +156,15 @@ export function closeList(): boolean {
 }
 
 let filled = '';
+let wasFull = false;
 /** Com o controle, o vídeo abre direto em tela cheia: a miniatura no meio da página não serve para TV. */
 export function fillScreen(): void {
   const { stage, fullscreen } = live.world;
+  // Ao sair da tela cheia, o Android foca o primeiro botão da página; o certo é o da tela aberta.
+  // Em tela cheia dá para trocar de canal: o foco volta no que está tocando.
+  if (wasFull && !fullscreen && place.screen === 'tv') recall('tv', '.channel[data-on]');
+  if (wasFull && !fullscreen && !dialog.open && (place.screen === 'tv' || !view.contains(document.activeElement))) start();
+  wasFull = fullscreen;
   const now = stage && stage.phase !== 'failed' ? `${stage.title}\n${stage.subtitle ?? ''}` : '';
   if (now === filled) return;
   filled = now;
@@ -157,7 +207,10 @@ if (remote.supported) {
     const element = target as HTMLElement;
     if (element === chosen || !view.contains(element) || element === view) return;
     const key = keyOf(element);
-    if (key) remembered.set(place.screen, key);
+    if (!key) return;
+    remembered.set(spot(), key);
+    const pane = element.closest<HTMLElement>('[data-pane]');
+    if (pane) remembered.set(paneSpot(pane), key);
   });
   // As telas são refeitas inteiras: o foco volta para o mesmo botão ou para o principal.
   const repair = (): void => {
@@ -176,6 +229,11 @@ if (remote.supported) {
     }
   }).observe(party, { childList: true, attributes: true, attributeFilter: ['hidden'] });
 }
+
+/** Depois de enviar um formulário, o foco vai para o que apareceu. */
+export const settle = (): void => {
+  if (lost()) start();
+};
 
 /** Esquece o foco guardado: a próxima visita à tela começa do botão principal. */
 export const forget = (screen: Screen): void => void remembered.delete(screen);

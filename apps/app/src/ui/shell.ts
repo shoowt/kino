@@ -1,7 +1,8 @@
 import type { PlayerView, TitleCard, World } from '../api.js';
 import { $, call, esc, message, toaster } from './lib.js';
 
-export type Screen = 'home' | 'title' | 'room' | 'friends' | 'addons';
+/** `browse` (filmes e séries) e `tv` (canais) só existem na interface de TV, em `iptv.ts`. */
+export type Screen = 'home' | 'title' | 'room' | 'friends' | 'addons' | 'browse' | 'tv';
 
 interface ScreenView {
   render(): void;
@@ -15,7 +16,8 @@ export const actions: Record<string, (arg: string, element: HTMLElement) => unkn
 export const forms: Record<string, (form: HTMLFormElement) => unknown> = {};
 
 export const live: { world: World; player: PlayerView | null } = { world: await call('world'), player: null };
-export const place: { screen: Screen } = { screen: 'home' };
+/** `from`: a tela para onde a página do filme volta. */
+export const place: { screen: Screen; section: string; from: Screen } = { screen: 'home', section: '', from: 'home' };
 
 export const view = $('#view')!;
 export const say = toaster($('#toast')!);
@@ -38,11 +40,14 @@ export function render(): void {
 }
 
 export function go(screen: Screen): void {
+  if (screen === 'title' && place.screen !== 'title') place.from = place.screen === 'browse' || place.screen === 'tv' ? place.screen : 'home';
   place.screen = screen;
-  if (screen !== 'home') $<HTMLInputElement>('#q')!.value = '';
+  const field = $<HTMLInputElement>('#q')!;
+  if (screen !== 'home') field.value = '';
   render();
   view.scrollTop = 0;
-  view.focus({ preventScroll: true });
+  // Quem está digitando a busca continua no campo.
+  if (screen !== 'home' || document.activeElement !== field) view.focus({ preventScroll: true });
 }
 
 /* ---------- cor do filme ---------- */
