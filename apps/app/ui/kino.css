@@ -31,6 +31,11 @@ button { cursor: pointer; border: 0; background: none; }
 .remote :focus { outline: 3px solid var(--ink); outline-offset: 3px; }
 .remote #view:focus, .remote dialog:focus, .remote .poster:focus { outline: none; }
 .remote .poster:focus img { translate: 0 -5px; box-shadow: 0 0 0 3px var(--base), 0 0 0 7px var(--ink), 0 14px 28px rgb(0 0 0 / .5); }
+/* sem imagem, o contorno fica no quadro com o nome */
+.remote .poster:focus:has(img.broken)::before { box-shadow: 0 0 0 3px var(--base), 0 0 0 7px var(--ink), 0 14px 28px rgb(0 0 0 / .5); }
+@supports not selector(:has(a)) {
+  .remote .poster:focus { outline: 3px solid var(--ink); }
+}
 /* a TV não tem galeria de fotos */
 [data-tv] label.file { display: none; }
 .by-remote { display: none; }
@@ -200,9 +205,9 @@ button:disabled { opacity: .5; cursor: default; }
 .wait { color: var(--soft); padding: 24px 0; max-width: 60ch; }
 .wait button { margin-top: 14px; display: block; color: var(--ink); }
 .more { display: block; margin: 32px auto 0; }
-.source { grid-template-columns: 72px 1fr auto; }
+.source { grid-template-columns: auto 1fr auto; }
 .source small { grid-column: 1 / -1; color: var(--soft); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.source b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source b { min-width: 72px; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source:disabled { background: none; }
 .sources { max-height: 640px; overflow-y: auto; margin: 0 -12px; padding: 0 12px; scrollbar-color: var(--line) transparent; }
 .eps select { margin-bottom: 12px; font-size: 17px; font-weight: 700; height: 40px; }

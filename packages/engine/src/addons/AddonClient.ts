@@ -110,7 +110,8 @@ export class AddonClient {
           Accept: 'application/json',
           'User-Agent': this.options.userAgent ?? 'Kino/0.1',
         },
-        signal: AbortSignal.timeout(this.options.timeoutMs),
+        // Para achar as fontes, muitos addons consultam vários sites na hora, e passam fácil de 15 segundos.
+        signal: AbortSignal.timeout(kind === 'stream' ? this.options.timeoutMs * 2 : this.options.timeoutMs),
         redirect: 'follow',
       });
     } catch (err) {
