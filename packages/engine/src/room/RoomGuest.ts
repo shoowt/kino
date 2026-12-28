@@ -377,6 +377,10 @@ export class RoomGuest extends TypedEmitter<RoomEvents> {
     if (this.local.readiness !== 'ready' || this.local.seeking) return;
 
     const { paused, speed } = sync.message;
+    if (this.local.live) {
+      if (!this.local.ended) this.local.setPaused(paused);
+      return;
+    }
     const target = this.target(sync);
     const drift = this.local.position - target;
     const now = performance.now();

@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { LiveRelay } from '../live/LiveRelay.js';
 import { createLogger, errorMessage } from '../util/logger.js';
 import { parseRangeHeader } from './range.js';
 import { TorrentError, isValidInfoHash, type TorrentEngine } from './TorrentEngine.js';
@@ -42,17 +43,19 @@ export interface StreamServerOptions {
 }
 
 /**
- * Servidor HTTP local que expõe arquivos de torrent com suporte a Range Requests.
+ * Servidor HTTP local que expõe arquivos de torrent, com suporte a Range Requests, e canais ao vivo.
  *
  * Rotas:
  * - `GET|HEAD /stream/{infoHash}/{fileIdx}[/{nome}]` — conteúdo do arquivo (200 ou 206)
  * - `GET /files/{infoHash}` — lista de arquivos do torrent
  * - `GET /stats/{infoHash}` — estatísticas do swarm
+ * - `GET /live/{sessão}/…` — canal ao vivo repetido pelo KINO
  * - `GET /health`
  */
 export class StreamServer {
   private server: http.Server | null = null;
   private boundPort: number | null = null;
+  readonly live = new LiveRelay(() => this.baseUrl);
 
   constructor(
     private readonly torrents: TorrentEngine,
@@ -95,6 +98,7 @@ export class StreamServer {
     const server = this.server;
     if (!server) return;
     this.server = null;
+    this.live.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -131,6 +135,15 @@ export class StreamServer {
     if (route === 'health') {
       this.sendJson(res, 200, { ok: true });
       return;
+    }
+    if (route === 'live') {
+      try {
+        if (await this.live.handle(res, segments.slice(1))) return;
+      } catch (err) {
+        if (res.headersSent) res.destroy();
+        else this.sendJson(res, 502, { error: errorMessage(err) });
+        return;
+      }
     }
     if (!infoHash || !isValidInfoHash(infoHash)) {
       this.sendJson(res, 404, { error: 'Rota não encontrada.' });

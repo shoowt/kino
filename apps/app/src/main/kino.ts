@@ -221,6 +221,7 @@ export class Kino {
       paused: state.paused,
       position: state.position,
       duration: state.duration,
+      live: state.media?.live === true,
       volume: state.volume,
       muted: state.muted,
       ahead: state.buffering.cacheAheadSeconds ?? 0,

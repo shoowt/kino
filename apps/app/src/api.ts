@@ -158,6 +158,8 @@ export interface PlayerView {
   paused: boolean;
   position: number;
   duration: number | null;
+  /** Canal ao vivo: no lugar do tempo aparece “AO VIVO”. */
+  live: boolean;
   volume: number;
   muted: boolean;
   /** Segundos já baixados à frente. */

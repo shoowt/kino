@@ -187,7 +187,8 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
       status: this.status(),
       paused: this.props.get('pause') === true,
       position: toNumber(this.props.get('time-pos')) ?? 0,
-      duration: toNumber(this.props.get('duration')),
+      // Ao vivo, a duração do mpv é só o que já chegou.
+      duration: this.media?.live ? null : toNumber(this.props.get('duration')),
       volume: toNumber(this.props.get('volume')) ?? INITIAL_PLAYER_STATE.volume,
       muted: this.props.get('mute') === true,
       speed: toNumber(this.props.get('speed')) ?? 1,
@@ -245,6 +246,8 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
 
   private async open(url: string, options: LoadOptions): Promise<void> {
     const ipc = await this.ensureRunning();
+    // No fim de um vídeo o mpv se pausa sozinho, e pode fazer isso de novo antes de abrir o próximo.
+    const wasEnded = this.props.get('eof-reached') === true;
     this.loading = true;
     this.lastError = null;
     this.resetMediaProps();
@@ -267,6 +270,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
       this.pendingSeek = null;
       await ipc.command('loadfile', url, 'replace');
       await loaded.promise;
+      if (wasEnded && !options.paused) await ipc.setProperty('pause', false);
       this.loading = false;
       if (this.pendingSeek !== null) {
         const target = this.pendingSeek;
@@ -314,12 +318,14 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
     const ipc = this.requireIpc();
     switch (command.type) {
       case 'play':
+        if (await this.reopenLive()) return;
         await ipc.setProperty('pause', false);
         return;
       case 'pause':
         await ipc.setProperty('pause', true);
         return;
       case 'togglePause':
+        if (await this.reopenLive()) return;
         await ipc.command('cycle', 'pause');
         return;
       case 'stop':
@@ -333,6 +339,7 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
         return;
       case 'seek': {
         if (!Number.isFinite(command.position)) throw new PlayerError('Posição de seek inválida.');
+        if (this.media?.live) return;
         const mode = command.mode ?? 'absolute';
         if (this.loading) {
           // O mpv recusa seek antes de abrir o arquivo: guarda o destino absoluto e ignora relativos.
@@ -372,6 +379,13 @@ export class MpvController extends TypedEmitter<PlayerEvents> {
         await ipc.setProperty('fullscreen', command.fullscreen);
         return;
     }
+  }
+
+  /** Um canal que saiu do ar não tem de onde continuar: play tenta abri-lo de novo. */
+  private async reopenLive(): Promise<boolean> {
+    if (!this.current || !this.media?.live || this.status() !== 'ended') return false;
+    await this.load(this.current.url, { ...this.current.options, paused: false });
+    return true;
   }
 
   /** Lê a posição direto do mpv, sem depender do último valor observado. */

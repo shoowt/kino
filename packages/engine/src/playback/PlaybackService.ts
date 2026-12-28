@@ -46,6 +46,7 @@ type PlaybackEvents = {
 interface ResolvedSource {
   url: string;
   kind: NowPlaying['sourceKind'];
+  live?: boolean;
   infoHash: string | null;
   headers: Record<string, string>;
   /** Dados do arquivo para busca de legendas por hash/nome. */
@@ -68,6 +69,10 @@ function formatEpisodeLabel(video: MetaVideo | undefined): string | null {
   }
   return name;
 }
+
+/** Canais dos addons e links de lista HLS. O próprio endereço confirma se é ao vivo. */
+const mayBeLive = ({ type, stream }: PlayRequest): boolean =>
+  type === LINK_TYPE ? /\.m3u8?(\?|$)/i.test(stream.url ?? '') : type !== 'movie' && type !== 'series' && type !== 'channel' && /^https?:/i.test(stream.url ?? '');
 
 const sourceKey = ({ stream }: PlayRequest): string => stream.url ?? `${stream.infoHash}:${stream.fileIdx}`;
 
@@ -176,6 +181,18 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     if (!this.isCurrent(token)) return;
     context.meta = meta;
 
+    if (source.kind === 'http' && mayBeLive(request)) {
+      // Se a consulta falhar, o player ainda tenta sozinho.
+      const found = await this.streamServer.live.open(source.url, source.headers).catch((err: unknown) => {
+        log.warn(`Canal ao vivo: ${errorMessage(err)}`);
+        return { url: source.url, live: !isLink };
+      });
+      if (!this.isCurrent(token)) return;
+      if (found.url !== source.url) source.headers = {};
+      source.url = found.url;
+      source.live = found.live;
+    }
+
     await this.player.select(inBrowser ? 'web' : 'mpv');
     if (!this.isCurrent(token)) return;
     this.player.setMedia(this.buildNowPlaying(request, meta, source));
@@ -183,7 +200,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
 
     await this.player.load(source.url, {
       title: this.buildTitle(request, meta),
-      startTime: request.startTime,
+      startTime: source.live ? undefined : request.startTime,
       headers: source.headers,
       paused: this.startPaused,
       timeoutMs: source.kind === 'torrent' ? 180_000 : inBrowser ? undefined : (timeoutMs ?? 60_000),
@@ -192,7 +209,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
     this.status('started', videoId, null);
 
     // As legendas não seguram o vídeo nem o derrubam se falharem.
-    if (request.fetchSubtitles !== false && !isLink && !inBrowser) {
+    if (request.fetchSubtitles !== false && !isLink && !inBrowser && !source.live) {
       await this.loadSubtitles(request, source, token).catch((err: unknown) => log.warn(`Legendas: ${errorMessage(err)}`));
     }
   }
@@ -366,6 +383,7 @@ export class PlaybackService extends TypedEmitter<PlaybackEvents> {
       sourceKind: source.kind,
       infoHash: source.infoHash,
       hasNextVideo: findNextVideo(meta?.videos, request.videoId) !== null,
+      live: source.live === true,
     };
   }
 

@@ -143,6 +143,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
             : pc.yellow(STATUS_LABEL[state.status]);
 
       const icon = state.status === 'playing' ? '▶' : state.status === 'paused' ? '❚❚' : '•';
+      const live = media?.live === true;
       const timeText = `${formatTime(state.position)} / ${formatTime(state.duration)}`;
       const barWidth = Math.max(10, width - timeText.length - 4);
 
@@ -164,7 +165,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
         `${pc.bold(`${icon} ${fit(title, width - 4)}`)}${pc.dim(fit(subtitle, Math.max(0, width - title.length - 4)))}`,
         pc.dim(fit(source, width)),
         '',
-        `${progressBar(state.position, state.duration, barWidth)}  ${timeText}`,
+        live ? `${pc.red('●')} ${pc.bold('AO VIVO')}` : `${progressBar(state.position, state.duration, barWidth)}  ${timeText}`,
         `${statusText}${info ? pc.dim(` · ${fit(info, Math.max(0, width - 22))}`) : ''}`,
         pc.dim(fit(network.join(' · '), width)),
         room && engine.room === room ? roomLine(room.view, width) : '',
@@ -294,7 +295,7 @@ export function runPlayer(ctx: Ctx, request: PlayRequest): Promise<PlayerOutcome
       engine.player.on('state', (next) => {
         state = next;
         if (next.media) {
-          lastMedia = { title: next.media.title, subtitle: next.media.subtitle, position: next.position, duration: next.duration };
+          lastMedia = { title: next.media.title, subtitle: next.media.subtitle, position: next.media.live ? 0 : next.position, duration: next.duration };
         }
         render();
       }),

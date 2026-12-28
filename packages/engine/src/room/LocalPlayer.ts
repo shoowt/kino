@@ -120,6 +120,11 @@ export class LocalPlayer extends TypedEmitter<LocalPlayerEvents> {
     return this.state.status === 'ended';
   }
 
+  /** Ao vivo, cada um está no ponto em que o canal chegou: não há posição em comum. */
+  get live(): boolean {
+    return this.state.media?.live === true;
+  }
+
   get paused(): boolean {
     return this.expectedPaused;
   }

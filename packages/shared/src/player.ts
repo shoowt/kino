@@ -42,6 +42,8 @@ export interface NowPlaying {
   sourceKind: 'http' | 'torrent' | 'youtube';
   infoHash: string | null;
   hasNextVideo: boolean;
+  /** Transmissão ao vivo: sem duração, sem volta e sem fim. */
+  live: boolean;
 }
 
 export interface PlayerState {
